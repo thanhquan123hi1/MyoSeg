@@ -1,0 +1,68 @@
+# Official SplitFuse settings. Dataset paths are resolved by the selected profile.
+seed: 1234
+deterministic: true
+device: auto
+amp: auto
+cpu_threads: 4
+train:
+  no_val: true
+  epochs: 300
+  batch_size: 16
+  accum_steps: 1
+  lr: 0.0003333
+  weight_decay: 0.0001
+  clip_grad: 0.0
+  patience: 0
+  min_delta: 0.0
+  save_every: 0
+  log_every: 20
+  epochs_per_run: 0
+  tensorboard: true
+  resume: null
+  pretrained: null
+data:
+  data_root: data/myops380/cache
+  list_dir: preprocessing/splits/myops380_no_val
+  val_fraction: 0.2
+  label_order: legacy
+  num_workers: 4
+  pin_memory: null
+  sampler: none
+  rare_boost: 2.0
+  foreground_boost: 1.3
+  dataset_id: myopspp_unet2d_roi128_1mm
+model:
+  model_name: SplitFuse
+  architecture: splitfuse
+  img_size: 128
+  num_classes: 4
+  gradient_checkpointing: false
+loss:
+  ce_weight: 0.4
+  dice_weight: 0.6
+  ce_class_weights:
+  - 0.85
+  - 1.05
+  - 0.85
+  - 1.15
+  dice_class_weights:
+  - 0.5
+  - 1.1
+  - 0.82
+  - 1.1
+  hier_dice_weight: 0.25
+  ring_tversky_beta: 0.6
+  aar_tversky_beta: 0.42
+  boundary_dt_weight: 0.25
+  boundary_dt_power: 2.0
+  boundary_dt_scales:
+  - 12.0
+  - 14.5
+  - 16.0
+  boundary_dt_max_steps: 48
+  boundary_dt_empty_val: 1.5
+  mod_aux_weight: 0.25
+  mod_contrast_weight: 0.05
+outputs:
+  run_root: outputs/runs
+  dir: auto
