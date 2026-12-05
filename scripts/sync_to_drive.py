@@ -2,6 +2,7 @@
 """Idempotently sync completed MyoPS++ Loss Ablation waves to Google Drive via gdrive CLI."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import json
 from pathlib import Path
@@ -106,12 +107,17 @@ def sync_file(local_path: Path, parent_id: str, existing: dict[str, dict], overw
 
 def sync_directory_recursive(local_dir: Path, remote_folder_id: str, overwrite: bool = False) -> None:
     existing = list_children(remote_folder_id)
-    for entry in sorted(local_dir.iterdir(), key=lambda p: p.name):
-        if entry.is_dir():
-            sub_id = ensure_folder(remote_folder_id, entry.name, existing)
-            sync_directory_recursive(entry, sub_id, overwrite=overwrite)
-        elif entry.is_file():
-            sync_file(entry, remote_folder_id, existing, overwrite=overwrite)
+    entries = sorted(local_dir.iterdir(), key=lambda p: p.name)
+    dirs = [e for e in entries if e.is_dir()]
+    files = [e for e in entries if e.is_file()]
+    if files:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futs = [pool.submit(sync_file, f, remote_folder_id, existing, overwrite) for f in files]
+            for fut in futs:
+                fut.result()
+    for d in dirs:
+        sub_id = ensure_folder(remote_folder_id, d.name, existing)
+        sync_directory_recursive(d, sub_id, overwrite=overwrite)
 
 
 def main():
