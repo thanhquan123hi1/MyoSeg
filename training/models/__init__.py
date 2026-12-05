@@ -25,7 +25,9 @@ def canonical_model_config(config):
         raise ValueError("SplitFuse requires four canonical output classes")
     return ConfigDict({
         "architecture": "splitfuse", "model_name": "SplitFuse",
-        "n_classes": 4, "gradient_checkpointing": config.get("gradient_checkpointing", False),
+        "n_classes": 4,
+        "gradient_checkpointing": config.get("gradient_checkpointing", False),
+        "use_prior_guidance": bool(config.get("use_prior_guidance", True)),
     })
 
 
@@ -33,7 +35,10 @@ def model_from_config(config, *, img_size=128, num_classes=4):
     cfg = canonical_model_config(config)
     if num_classes != 4:
         raise ValueError("SplitFuse requires four canonical output classes")
-    model = SplitFuse(gradient_checkpointing=cfg.gradient_checkpointing)
+    model = SplitFuse(
+        gradient_checkpointing=cfg.gradient_checkpointing,
+        use_prior_guidance=cfg.use_prior_guidance,
+    )
     model.config = cfg
     return model
 

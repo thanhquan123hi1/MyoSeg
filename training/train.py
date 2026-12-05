@@ -226,6 +226,10 @@ def _load_initial_weights(model, path):
 def model_config_from_args(args, merged):
     config = canonical_model_config(merged["model"])
     config.gradient_checkpointing = args.gradient_checkpointing
+    if "use_prior_guidance" in merged["model"]:
+        config.use_prior_guidance = bool(merged["model"]["use_prior_guidance"])
+    else:
+        config.use_prior_guidance = bool(args.mod_aux_weight > 0)
     return config
 
 
@@ -260,6 +264,8 @@ def main(argv=None):
     args.model_name = merged["model"].get("model_name", "SplitFuse")
     config = model_config_from_args(args, merged)
     torch.set_num_threads(args.cpu_threads)
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
     seed_everything(args.seed, args.deterministic)
     model = model_from_config(config, img_size=args.img_size, num_classes=4)
     if args.pretrained:

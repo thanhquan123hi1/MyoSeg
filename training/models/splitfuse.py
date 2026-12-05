@@ -17,8 +17,9 @@ from training.models.modules.sspanet import OptimizedSSPANet
 class SplitFuse(nn.Module):
     """Split-early encoder, four skip fusions and a full-resolution dynamic head."""
 
-    def __init__(self, *, gradient_checkpointing=False):
+    def __init__(self, *, gradient_checkpointing=False, use_prior_guidance=True):
         super().__init__()
+        self.use_prior_guidance = bool(use_prior_guidance)
         self.encoder = SplitEarlySharedDeepResNetV2(
             block_units=(3, 4, 9), width_factor=1.0,
             gradient_checkpointing=gradient_checkpointing, use_film=True,
@@ -84,7 +85,8 @@ class SplitFuse(nn.Module):
         if d4.shape[2:] != target_hw:
             d4 = F.interpolate(d4, size=target_hw, mode="bilinear", align_corners=False)
         refined, wall_mask, aux = self.mod_aux.forward_with_prior(
-            d4, skips_cine, skips_psir, skips_t2w, d2, d3, target_hw
+            d4, skips_cine, skips_psir, skips_t2w, d2, d3, target_hw,
+            use_prior_guidance=self.use_prior_guidance,
         )
         logits = self.dynamic_head(refined, self.head, (fused, d1, d2, d3), wall_mask=wall_mask)
         if self.training:

@@ -235,49 +235,61 @@ class SegmentationLoss(nn.Module):
             dice = dice + (1 - (2 * intersect + 1e-5) / (denominator + 1e-5)) * weight
         dice = dice / 4
 
-        probs = logits.float().softmax(1)
-        # Ring, edema-inclusive and scar. Complementary class sums retain precision under AMP.
-        p_pos = torch.stack((probs[:, 1] + probs[:, 2] + probs[:, 3], probs[:, 2] + probs[:, 3], probs[:, 3]), dim=1)
-        p_neg = torch.stack((probs[:, 0], probs[:, 0] + probs[:, 1], probs[:, 0] + probs[:, 1] + probs[:, 2]), dim=1)
-        y_pos = torch.stack((target > 0, (target == 2) | (target == 3), target == 3), dim=1).float()
-        region_weights = probs.new_tensor((0.30, 0.35, 0.35))
-        region_weights = region_weights / region_weights.sum()
+        hier_loss = boundary_loss = aux_loss = proto_loss = probs.new_zeros(())
+        if self.hier_dice_weight > 0 or self.boundary_dt_weight > 0:
+            # Ring, edema-inclusive and scar. Complementary class sums retain precision under AMP.
+            p_pos = torch.stack((probs[:, 1] + probs[:, 2] + probs[:, 3], probs[:, 2] + probs[:, 3], probs[:, 3]), dim=1)
+            p_neg = torch.stack((probs[:, 0], probs[:, 0] + probs[:, 1], probs[:, 0] + probs[:, 1] + probs[:, 2]), dim=1)
+            y_pos = torch.stack((target > 0, (target == 2) | (target == 3), target == 3), dim=1).float()
+            region_weights = probs.new_tensor((0.30, 0.35, 0.35))
+            region_weights = region_weights / region_weights.sum()
 
-        def region_loss(i, beta):
-            pred, label = p_pos[:, i], y_pos[:, i]
-            tp = (pred * label).sum()
-            if abs(beta - 0.5) < 1e-6:
-                return 1 - (2 * tp + 1e-5) / (pred.square().sum() + label.sum() + 1e-5)
-            fp = (pred * (1 - label)).sum()
-            fn = (p_neg[:, i] * label).sum()
-            return 1 - (tp + 1e-5) / (tp + (1 - beta) * fp + beta * fn + 1e-5)
+            if self.hier_dice_weight > 0:
+                def region_loss(i, beta):
+                    pred, label = p_pos[:, i], y_pos[:, i]
+                    tp = (pred * label).sum()
+                    if abs(beta - 0.5) < 1e-6:
+                        return 1 - (2 * tp + 1e-5) / (pred.square().sum() + label.sum() + 1e-5)
+                    fp = (pred * (1 - label)).sum()
+                    fn = (p_neg[:, i] * label).sum()
+                    return 1 - (tp + 1e-5) / (tp + (1 - beta) * fp + beta * fn + 1e-5)
 
-        hier = torch.stack((region_loss(0, self.ring_tversky_beta),
-                            region_loss(1, self.aar_tversky_beta), region_loss(2, 0.5)))
-        hier_loss = (hier * region_weights).sum()
-        pred_cls = logits.detach().argmax(1)
-        pred_pos = torch.stack((pred_cls > 0, (pred_cls == 2) | (pred_cls == 3), pred_cls == 3), dim=1).float()
-        scales = probs.new_tensor(self.boundary_dt_scales).view(1, 3, 1, 1)
-        distances = _octagonal_outside_dt(
-            torch.cat((y_pos, pred_pos), dim=1), max_steps=self.boundary_dt_max_steps,
-            d_scale=torch.cat((scales, scales), dim=1), power=self.boundary_dt_power,
-            empty_val=self.boundary_dt_empty_val,
-        )
-        err = (1 - y_pos) * p_pos.square() * distances[:, :3] + y_pos * p_neg.square() * distances[:, 3:]
-        fg_denom = y_pos.sum(dim=(0, 2, 3)) + p_pos.detach().sum(dim=(0, 2, 3)) + 1.0
-        boundary_loss = ((err.sum(dim=(0, 2, 3)) / fg_denom) * region_weights).sum()
+                hier = torch.stack((region_loss(0, self.ring_tversky_beta),
+                                    region_loss(1, self.aar_tversky_beta), region_loss(2, 0.5)))
+                hier_loss = (hier * region_weights).sum()
 
-        aux_loss = proto_loss = probs.new_zeros(())
+            if self.boundary_dt_weight > 0:
+                pred_cls = logits.detach().argmax(1)
+                pred_pos = torch.stack((pred_cls > 0, (pred_cls == 2) | (pred_cls == 3), pred_cls == 3), dim=1).float()
+                scales = probs.new_tensor(self.boundary_dt_scales).view(1, 3, 1, 1)
+                distances = _octagonal_outside_dt(
+                    torch.cat((y_pos, pred_pos), dim=1), max_steps=self.boundary_dt_max_steps,
+                    d_scale=torch.cat((scales, scales), dim=1), power=self.boundary_dt_power,
+                    empty_val=self.boundary_dt_empty_val,
+                )
+                err = (1 - y_pos) * p_pos.square() * distances[:, :3] + y_pos * p_neg.square() * distances[:, 3:]
+                fg_denom = y_pos.sum(dim=(0, 2, 3)) + p_pos.detach().sum(dim=(0, 2, 3)) + 1.0
+                boundary_loss = ((err.sum(dim=(0, 2, 3)) / fg_denom) * region_weights).sum()
+
         if mod_aux is not None:
-            t_ring = (target > 0).long()
-            t_psir = torch.where(target == 3, 2, t_ring)
-            t_t2w = torch.where((target == 2) | (target == 3), 2, (target == 1).long())
-            aux_loss = (self._aux_ce_dice(mod_aux["aux_cine"], t_ring, (0.5, 1.0))
-                        + self._aux_ce_dice(mod_aux["aux_psir"], t_psir, (0.5, 1.0, 1.15))
-                        + self._aux_ce_dice(mod_aux["aux_t2w"], t_t2w, (0.5, 1.1, 1.1))) / 3.0
-            proto_loss = self._compute_proto_phys_v2_contrastive(mod_aux, target)
-        total = (self.ce_weight * ce + self.dice_weight * dice + self.hier_dice_weight * hier_loss
-                 + self.boundary_dt_weight * boundary_loss + self.mod_aux_weight * aux_loss
-                 + self.mod_contrast_weight * proto_loss)
+            if self.mod_aux_weight > 0 and "aux_cine" in mod_aux:
+                t_ring = (target > 0).long()
+                t_psir = torch.where(target == 3, 2, t_ring)
+                t_t2w = torch.where((target == 2) | (target == 3), 2, (target == 1).long())
+                aux_loss = (self._aux_ce_dice(mod_aux["aux_cine"], t_ring, (0.5, 1.0))
+                            + self._aux_ce_dice(mod_aux["aux_psir"], t_psir, (0.5, 1.0, 1.15))
+                            + self._aux_ce_dice(mod_aux["aux_t2w"], t_t2w, (0.5, 1.1, 1.1))) / 3.0
+            if self.mod_contrast_weight > 0 and "emb_cine" in mod_aux:
+                proto_loss = self._compute_proto_phys_v2_contrastive(mod_aux, target)
+
+        total = ce * self.ce_weight + dice * self.dice_weight
+        if self.hier_dice_weight > 0:
+            total = total + self.hier_dice_weight * hier_loss
+        if self.boundary_dt_weight > 0:
+            total = total + self.boundary_dt_weight * boundary_loss
+        if self.mod_aux_weight > 0:
+            total = total + self.mod_aux_weight * aux_loss
+        if self.mod_contrast_weight > 0:
+            total = total + self.mod_contrast_weight * proto_loss
         return {"loss": total, "ce": ce, "dice_loss": dice, "hier_dice_loss": hier_loss,
                 "boundary_dt_loss": boundary_loss, "mod_aux_loss": aux_loss, "mod_contrast_loss": proto_loss}

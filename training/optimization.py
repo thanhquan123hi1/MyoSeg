@@ -14,8 +14,10 @@ OPTIMIZATION_PROTOCOL = {
 
 
 def build_optimizer(model, base_lr, weight_decay):
-    return torch.optim.AdamW(model.parameters(), lr=base_lr, weight_decay=weight_decay,
-                             betas=(0.9, 0.999), eps=1e-8)
+    params = list(model.parameters())
+    use_fused = bool(params) and all(p.is_cuda for p in params)
+    return torch.optim.AdamW(params, lr=base_lr, weight_decay=weight_decay,
+                             betas=(0.9, 0.999), eps=1e-8, fused=use_fused)
 
 
 def build_scheduler(optimizer, total_updates):

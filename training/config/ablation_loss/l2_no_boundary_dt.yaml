@@ -1,0 +1,10 @@
+# Loss Ablation L2: Full SplitFuse loss minus Boundary Distance Transform loss.
+model:
+  use_prior_guidance: true
+loss:
+  ce_weight: 0.4
+  dice_weight: 0.6
+  hier_dice_weight: 0.25
+  boundary_dt_weight: 0.0
+  mod_aux_weight: 0.25
+  mod_contrast_weight: 0.05

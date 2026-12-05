@@ -197,41 +197,45 @@ class ModalityPriorAuxHeads(nn.Module):
         d2: torch.Tensor,
         d3: torch.Tensor,
         target_hw: tuple[int, int],
-    ) -> tuple[torch.Tensor, torch.Tensor, dict[str, object]]:
-        aux_cine = self._run_fpn(self.head_cine, skips_cine, target_hw)
-        aux_psir = self._run_fpn(self.head_psir, skips_psir, target_hw)
-        aux_t2w = self._run_fpn(self.head_t2w, skips_t2w, target_hw)
+        use_prior_guidance: bool = True,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, object]]:
+        out: dict[str, object] = {}
+        if use_prior_guidance:
+            aux_cine = self._run_fpn(self.head_cine, skips_cine, target_hw)
+            aux_psir = self._run_fpn(self.head_psir, skips_psir, target_hw)
+            aux_t2w = self._run_fpn(self.head_t2w, skips_t2w, target_hw)
 
-        with torch.no_grad():
-            probs_c = aux_cine.float().softmax(1)
-            probs_p = aux_psir.float().softmax(1)
-            probs_t = aux_t2w.float().softmax(1)
+            with torch.no_grad():
+                probs_c = aux_cine.float().softmax(1)
+                probs_p = aux_psir.float().softmax(1)
+                probs_t = aux_t2w.float().softmax(1)
 
-            p_ring_c = probs_c[:, 1:2]
-            p_ring_p = probs_p[:, 1:2] + probs_p[:, 2:3]
-            p_ring_t = probs_t[:, 1:2] + probs_t[:, 2:3]
-            p_scar_p = probs_p[:, 2:3]
-            p_aar_t = probs_t[:, 2:3]
-            p_union_ring = torch.maximum(p_ring_c, torch.maximum(p_ring_p, p_ring_t))
-            p_mean_ring = (p_ring_c + p_ring_p + p_ring_t) / 3.0
-            p_pure_edema = torch.relu(p_aar_t - p_scar_p)
+                p_ring_c = probs_c[:, 1:2]
+                p_ring_p = probs_p[:, 1:2] + probs_p[:, 2:3]
+                p_ring_t = probs_t[:, 1:2] + probs_t[:, 2:3]
+                p_scar_p = probs_p[:, 2:3]
+                p_aar_t = probs_t[:, 2:3]
+                p_union_ring = torch.maximum(p_ring_c, torch.maximum(p_ring_p, p_ring_t))
+                p_mean_ring = (p_ring_c + p_ring_p + p_ring_t) / 3.0
+                p_pure_edema = torch.relu(p_aar_t - p_scar_p)
 
-            prior_map = torch.cat(
-                (p_ring_c, p_ring_p, p_ring_t, p_union_ring, p_mean_ring, p_scar_p, p_aar_t, p_pure_edema),
-                dim=1,
+                prior_map = torch.cat(
+                    (p_ring_c, p_ring_p, p_ring_t, p_union_ring, p_mean_ring, p_scar_p, p_aar_t, p_pure_edema),
+                    dim=1,
+                )
+                wall_mask: torch.Tensor | None = (0.85 * p_mean_ring + 0.15 * p_union_ring).clamp(0.0, 1.0)
+
+            d4_refined = F.relu(
+                d4 + self.prior_gamma * self.prior_fuse(torch.cat((d4, prior_map.to(d4.dtype)), dim=1)),
+                inplace=True,
             )
-            wall_mask = (0.85 * p_mean_ring + 0.15 * p_union_ring).clamp(0.0, 1.0)
+            out["aux_cine"] = aux_cine
+            out["aux_psir"] = aux_psir
+            out["aux_t2w"] = aux_t2w
+        else:
+            d4_refined = d4
+            wall_mask = None
 
-        d4_refined = F.relu(
-            d4 + self.prior_gamma * self.prior_fuse(torch.cat((d4, prior_map.to(d4.dtype)), dim=1)),
-            inplace=True,
-        )
-
-        out: dict[str, object] = {
-            "aux_cine": aux_cine,
-            "aux_psir": aux_psir,
-            "aux_t2w": aux_t2w,
-        }
         if self.training and self.use_contrast and self.embed_cine is not None:
             out["emb_cine"] = [proj(s) for proj, s in zip(self.embed_cine, (skips_cine[2], skips_cine[1]))]
             out["emb_psir"] = [proj(s) for proj, s in zip(self.embed_psir, (skips_psir[2], skips_psir[1]))]

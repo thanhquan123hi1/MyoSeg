@@ -101,7 +101,7 @@ def resolve_training_list_dir(list_dir, dataset_id, no_val):
     return list_dir
 
 
-MODEL_KEYS = {"model.architecture", "model.model_name", "model.num_classes"}
+MODEL_KEYS = {"model.architecture", "model.model_name", "model.num_classes", "model.use_prior_guidance"}
 
 
 def coerce_config_to_parser_types(flat_config: dict[str, Any], parser: argparse.ArgumentParser) -> dict[str, Any]:

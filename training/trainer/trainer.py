@@ -470,7 +470,7 @@ def trainer_Myops(args, model, snapshot_path):
         num_workers=args.num_workers,
         pin_memory=pin,
         worker_init_fn=seed_worker,
-        persistent_workers=False,
+        persistent_workers=args.num_workers > 0,
     )
     sampler = (build_rare_class_sampler(datasets[0], rare_boost=args.rare_boost,
                                        foreground_boost=args.foreground_boost, generator=generator)
@@ -764,7 +764,14 @@ def trainer_Myops(args, model, snapshot_path):
                 )
             # Publish the recovery point after best, so a crash cannot advance
             # the saved best_score while leaving best.pt missing or stale.
-            atomic_checkpoint(final_checkpoint, payload)
+            should_save_final = (
+                not no_val
+                or completed_epochs == args.max_epochs
+                or completed_epochs % 50 == 0
+                or (args.epochs_per_run and completed_epochs == stop_epoch)
+            )
+            if should_save_final:
+                atomic_checkpoint(final_checkpoint, payload)
             record["checkpoint_seconds"] = time.perf_counter() - checkpoint_started
             record["epoch_seconds"] = time.perf_counter() - epoch_started
             with (layout.logs / "metrics.jsonl").open("a", encoding="utf-8") as stream:
