@@ -49,6 +49,34 @@ VARIANTS = [
         "yaml": "training/config/ablation_loss/l4_no_proto_contrast.yaml",
         "para": "22.83M",
     },
+    {
+        "code": "L5",
+        "tag": "L5_Plus_HierDice",
+        "label": "L5 (+ HierDice)",
+        "yaml": "training/config/ablation_loss/l5_plus_hier_dice.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L6",
+        "tag": "L6_Plus_BoundaryDT",
+        "label": "L6 (+ BoundaryDT)",
+        "yaml": "training/config/ablation_loss/l6_plus_boundary_dt.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L7",
+        "tag": "L7_Plus_ModAux",
+        "label": "L7 (+ ModAux)",
+        "yaml": "training/config/ablation_loss/l7_plus_mod_aux.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L8",
+        "tag": "L8_Plus_ProtoContrast",
+        "label": "L8 (+ ProtoContrast)",
+        "yaml": "training/config/ablation_loss/l8_plus_proto_contrast.yaml",
+        "para": "22.83M",
+    },
 ]
 
 BASELINES_TOP = [
@@ -260,6 +288,53 @@ def render_baseline_table(completed: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def render_delta_vs_l0_table(by_code: dict[str, dict]) -> str:
+    if "L0" not in by_code:
+        return "_Waiting for L0..._"
+    l0 = by_code["L0"]["stats"]
+    lines = [
+        "| Variant (+1 Aux Loss vs L0) | Scar Dice (Δ) | Scar HD (Δ) | Edema Dice (Δ) | Edema HD (Δ) | Myo Dice (Δ) | Myo HD (Δ) | Avg. path Dice (Δ) | Avg. path HD (Δ) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        f"| `L0` (Base CE + Dice) | {l0['scar_dice']['pm']} | {l0['scar_hd']['pm']} | {l0['edema_dice']['pm']} | {l0['edema_hd']['pm']} | {l0['myo_dice']['pm']} | {l0['myo_hd']['pm']} | {l0['avg_dice']['pm']} | {l0['avg_hd']['pm']} |",
+    ]
+    for code in ("L5", "L6", "L7", "L8"):
+        if code not in by_code:
+            continue
+        res = by_code[code]
+        v = res["variant"]
+        s = res["stats"]
+        cells = []
+        for k in ("scar_dice", "scar_hd", "edema_dice", "edema_hd", "myo_dice", "myo_hd", "avg_dice", "avg_hd"):
+            diff = s[k]["mean"] - l0[k]["mean"]
+            cells.append(f"{s[k]['pm']} ({diff:+.2f})")
+        lines.append(f"| {v['label']} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def render_loo_vs_ours_table(by_code: dict[str, dict]) -> str:
+    o_raw = OURS_FULL["raw"]
+    lines = [
+        "| Variant (Leave-One-Out vs Ours) | Scar Dice (Δ vs Ours) | Scar HD (Δ vs Ours) | Edema Dice (Δ vs Ours) | Edema HD (Δ vs Ours) | Myo Dice (Δ vs Ours) | Myo HD (Δ vs Ours) | Avg. path Dice (Δ vs Ours) | Avg. path HD (Δ vs Ours) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for code in ("L1", "L2", "L3", "L4"):
+        if code not in by_code:
+            continue
+        res = by_code[code]
+        v = res["variant"]
+        s = res["stats"]
+        cells = []
+        for k in ("scar_dice", "scar_hd", "edema_dice", "edema_hd", "myo_dice", "myo_hd", "avg_dice", "avg_hd"):
+            diff = s[k]["mean"] - o_raw[k][0]
+            cells.append(f"{s[k]['pm']} ({diff:+.2f})")
+        lines.append(f"| {v['label']} | " + " | ".join(cells) + " |")
+    o = OURS_FULL
+    lines.append(
+        f"| {o['name']} | {o['scar_dice']} | {o['scar_hd']} | {o['edema_dice']} | {o['edema_hd']} | {o['myo_dice']} | {o['myo_hd']} | {o['avg_dice']} | {o['avg_hd']} |"
+    )
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-root", default="outputs/myopspp_unet2d_roi128_1mm/loss_ablation")
@@ -337,15 +412,24 @@ def main():
         })
 
     # Write cumulative loss_ablation_summary.md
+    by_code = {res["variant"]["code"]: res for res in completed}
     cum_md = summaries_root / "loss_ablation_summary.md"
     md_parts = [
-        "# MyoPS++ Loss Function Ablation Summary (`SplitFuse`)",
+        "# MyoPS++ Loss Function Ablation Summary (`SplitFuse`, `L0`–`L8`)",
         "",
-        "## Cumulative Comparison Table",
+        "## 1. Cumulative Comparison Table (`L0`–`L8` vs Baselines & `Ours`)",
         "",
         render_baseline_table(completed),
         "",
-        "## Per-Seed Breakdowns (`1234, 1098, 1024, 2026`)",
+        "## 2. Single-Component Addition Analysis (`L5`–`L8` vs `L0`)",
+        "",
+        render_delta_vs_l0_table(by_code),
+        "",
+        "## 3. Leave-One-Out Analysis (`L1`–`L4` vs `Ours Full Loss`)",
+        "",
+        render_loo_vs_ours_table(by_code),
+        "",
+        "## 4. Per-Seed Breakdowns (`1234, 1098, 1024, 2026`)",
         "",
     ]
     for res in completed:

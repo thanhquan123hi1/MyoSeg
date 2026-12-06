@@ -1,0 +1,10 @@
+# Loss Ablation L7: Base CE + Dice plus Modality Prior Auxiliary supervision only.
+model:
+  use_prior_guidance: true
+loss:
+  ce_weight: 0.4
+  dice_weight: 0.6
+  hier_dice_weight: 0.0
+  boundary_dt_weight: 0.0
+  mod_aux_weight: 0.25
+  mod_contrast_weight: 0.0

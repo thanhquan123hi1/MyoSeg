@@ -21,6 +21,10 @@ VARIANT_YAMLS = {
     "L2_No_BoundaryDT": "training/config/ablation_loss/l2_no_boundary_dt.yaml",
     "L3_No_ModAux": "training/config/ablation_loss/l3_no_mod_aux.yaml",
     "L4_No_ProtoContrast": "training/config/ablation_loss/l4_no_proto_contrast.yaml",
+    "L5_Plus_HierDice": "training/config/ablation_loss/l5_plus_hier_dice.yaml",
+    "L6_Plus_BoundaryDT": "training/config/ablation_loss/l6_plus_boundary_dt.yaml",
+    "L7_Plus_ModAux": "training/config/ablation_loss/l7_plus_mod_aux.yaml",
+    "L8_Plus_ProtoContrast": "training/config/ablation_loss/l8_plus_proto_contrast.yaml",
 }
 
 
