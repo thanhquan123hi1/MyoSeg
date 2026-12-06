@@ -25,10 +25,16 @@ VARIANT_YAMLS = {
     "L6_Plus_BoundaryDT": "training/config/ablation_loss/l6_plus_boundary_dt.yaml",
     "L7_Plus_ModAux": "training/config/ablation_loss/l7_plus_mod_aux.yaml",
     "L8_Plus_ProtoContrast": "training/config/ablation_loss/l8_plus_proto_contrast.yaml",
+    "L9_Pair_HierDice_ProtoContrast": "training/config/ablation_loss/l9_pair_hier_proto.yaml",
+    "L10_Pair_HierDice_ModAux": "training/config/ablation_loss/l10_pair_hier_mod_aux.yaml",
+    "L11_Pair_ModAux_ProtoContrast": "training/config/ablation_loss/l11_pair_mod_aux_proto.yaml",
+    "L12_Pair_HierDice_BoundaryDT": "training/config/ablation_loss/l12_pair_hier_boundary_dt.yaml",
+    "L13_Pair_BoundaryDT_ProtoContrast": "training/config/ablation_loss/l13_pair_boundary_dt_proto.yaml",
+    "L14_Pair_BoundaryDT_ModAux": "training/config/ablation_loss/l14_pair_boundary_dt_mod_aux.yaml",
 }
 
 
-def run_gdrive(args: list[str], retries: int = 4) -> str:
+def run_gdrive(args: list[str], retries: int = 6) -> str:
     cmd = ["gdrive", *args]
     for attempt in range(retries):
         proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -53,7 +59,7 @@ def run_gdrive(args: list[str], retries: int = 4) -> str:
 
 
 def list_children(folder_id: str) -> dict[str, dict]:
-    out = run_gdrive(["readonly", "ls", folder_id, "--json"])
+    out = run_gdrive(["readonly", "ls", folder_id, "--max", "0", "--json"])
     data = json.loads(out)
     items = data.get("files", data) if isinstance(data, dict) else data
     mapping: dict[str, dict] = {}
@@ -115,7 +121,7 @@ def sync_directory_recursive(local_dir: Path, remote_folder_id: str, overwrite: 
     dirs = [e for e in entries if e.is_dir()]
     files = [e for e in entries if e.is_file()]
     if files:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             futs = [pool.submit(sync_file, f, remote_folder_id, existing, overwrite) for f in files]
             for fut in futs:
                 fut.result()

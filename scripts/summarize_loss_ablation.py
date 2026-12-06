@@ -77,6 +77,48 @@ VARIANTS = [
         "yaml": "training/config/ablation_loss/l8_plus_proto_contrast.yaml",
         "para": "22.83M",
     },
+    {
+        "code": "L9",
+        "tag": "L9_Pair_HierDice_ProtoContrast",
+        "label": "L9 (+ HierDice + ProtoContrast)",
+        "yaml": "training/config/ablation_loss/l9_pair_hier_proto.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L10",
+        "tag": "L10_Pair_HierDice_ModAux",
+        "label": "L10 (+ HierDice + ModAux)",
+        "yaml": "training/config/ablation_loss/l10_pair_hier_mod_aux.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L11",
+        "tag": "L11_Pair_ModAux_ProtoContrast",
+        "label": "L11 (+ ModAux + ProtoContrast)",
+        "yaml": "training/config/ablation_loss/l11_pair_mod_aux_proto.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L12",
+        "tag": "L12_Pair_HierDice_BoundaryDT",
+        "label": "L12 (+ HierDice + BoundaryDT)",
+        "yaml": "training/config/ablation_loss/l12_pair_hier_boundary_dt.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L13",
+        "tag": "L13_Pair_BoundaryDT_ProtoContrast",
+        "label": "L13 (+ BoundaryDT + ProtoContrast)",
+        "yaml": "training/config/ablation_loss/l13_pair_boundary_dt_proto.yaml",
+        "para": "22.83M",
+    },
+    {
+        "code": "L14",
+        "tag": "L14_Pair_BoundaryDT_ModAux",
+        "label": "L14 (+ BoundaryDT + ModAux)",
+        "yaml": "training/config/ablation_loss/l14_pair_boundary_dt_mod_aux.yaml",
+        "para": "22.83M",
+    },
 ]
 
 BASELINES_TOP = [
@@ -311,6 +353,38 @@ def render_delta_vs_l0_table(by_code: dict[str, dict]) -> str:
     return "\n".join(lines)
 
 
+def render_pairwise_table(by_code: dict[str, dict]) -> str:
+    pair_codes = [c for c in ("L9", "L10", "L11", "L12", "L13", "L14") if c in by_code]
+    if not pair_codes:
+        return "_No pairwise combinations (L9–L14) completed yet._"
+    l0 = by_code["L0"]["stats"] if "L0" in by_code else None
+    o_raw = OURS_FULL["raw"]
+    lines = [
+        "| Pair Variant (`L9`–`L14`) | Scar Dice ↑ | Scar HD ↓ | Edema Dice ↑ | Edema HD ↓ | Myo Dice ↑ | Myo HD ↓ | Avg. path Dice (Δ vs L0 / Ours) | Avg. path HD (Δ vs L0 / Ours) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for code in pair_codes:
+        res = by_code[code]
+        v = res["variant"]
+        s = res["stats"]
+        d_l0 = f"{s['avg_dice']['mean'] - l0['avg_dice']['mean']:+.2f}" if l0 else "n/a"
+        d_ours = f"{s['avg_dice']['mean'] - o_raw['avg_dice'][0]:+.2f}"
+        h_l0 = f"{s['avg_hd']['mean'] - l0['avg_hd']['mean']:+.2f}" if l0 else "n/a"
+        h_ours = f"{s['avg_hd']['mean'] - o_raw['avg_hd'][0]:+.2f}"
+        lines.append(
+            f"| {v['label']} | {s['scar_dice']['pm']} | {s['scar_hd']['pm']} | "
+            f"{s['edema_dice']['pm']} | {s['edema_hd']['pm']} | "
+            f"{s['myo_dice']['pm']} | {s['myo_hd']['pm']} | "
+            f"{s['avg_dice']['pm']} ({d_l0} / {d_ours}) | {s['avg_hd']['pm']} ({h_l0} / {h_ours}) |"
+        )
+    o = OURS_FULL
+    lines.append(
+        f"| {o['name']} | {o['scar_dice']} | {o['scar_hd']} | {o['edema_dice']} | {o['edema_hd']} | "
+        f"{o['myo_dice']} | {o['myo_hd']} | {o['avg_dice']} | {o['avg_hd']} |"
+    )
+    return "\n".join(lines)
+
+
 def render_loo_vs_ours_table(by_code: dict[str, dict]) -> str:
     o_raw = OURS_FULL["raw"]
     lines = [
@@ -415,9 +489,9 @@ def main():
     by_code = {res["variant"]["code"]: res for res in completed}
     cum_md = summaries_root / "loss_ablation_summary.md"
     md_parts = [
-        "# MyoPS++ Loss Function Ablation Summary (`SplitFuse`, `L0`–`L8`)",
+        "# MyoPS++ Loss Function Ablation Summary (`SplitFuse`, `L0`–`L14`)",
         "",
-        "## 1. Cumulative Comparison Table (`L0`–`L8` vs Baselines & `Ours`)",
+        "## 1. Cumulative Comparison Table (`L0`–`L14` vs Baselines & `Ours`)",
         "",
         render_baseline_table(completed),
         "",
@@ -425,11 +499,15 @@ def main():
         "",
         render_delta_vs_l0_table(by_code),
         "",
-        "## 3. Leave-One-Out Analysis (`L1`–`L4` vs `Ours Full Loss`)",
+        "## 3. Pairwise Combination Analysis (`L9`–`L14` vs `L0` & `Ours`)",
+        "",
+        render_pairwise_table(by_code),
+        "",
+        "## 4. Leave-One-Out Analysis (`L1`–`L4` vs `Ours Full Loss`)",
         "",
         render_loo_vs_ours_table(by_code),
         "",
-        "## 4. Per-Seed Breakdowns (`1234, 1098, 1024, 2026`)",
+        "## 5. Per-Seed Breakdowns (`1234, 1098, 1024, 2026`)",
         "",
     ]
     for res in completed:
