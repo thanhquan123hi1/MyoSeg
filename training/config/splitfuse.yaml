@@ -53,7 +53,7 @@ loss:
   hier_dice_weight: 0.25
   ring_tversky_beta: 0.6
   aar_tversky_beta: 0.42
-  boundary_dt_weight: 0.25
+  boundary_dt_weight: 0.0
   boundary_dt_power: 2.0
   boundary_dt_scales:
   - 12.0
@@ -62,7 +62,7 @@ loss:
   boundary_dt_max_steps: 48
   boundary_dt_empty_val: 1.5
   mod_aux_weight: 0.25
-  mod_contrast_weight: 0.05
+  mod_contrast_weight: 0.0
 outputs:
   run_root: outputs/runs
   dir: auto

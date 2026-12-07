@@ -13,10 +13,10 @@ LOSS_DEFAULTS = {
     "ce_class_weights": [0.85, 1.05, 0.85, 1.15],
     "dice_class_weights": [0.5, 1.1, 0.82, 1.1],
     "hier_dice_weight": 0.25, "ring_tversky_beta": 0.60, "aar_tversky_beta": 0.42,
-    "boundary_dt_weight": 0.25, "boundary_dt_power": 2.0,
+    "boundary_dt_weight": 0.0, "boundary_dt_power": 2.0,
     "boundary_dt_scales": [12.0, 14.5, 16.0],
     "boundary_dt_max_steps": 48, "boundary_dt_empty_val": 1.5,
-    "mod_aux_weight": 0.25, "mod_contrast_weight": 0.05,
+    "mod_aux_weight": 0.25, "mod_contrast_weight": 0.0,
 }
 
 
