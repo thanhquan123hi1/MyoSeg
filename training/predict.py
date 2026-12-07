@@ -22,8 +22,10 @@ def predict_volume(model, images, img_size=128, batch_size=8, device=None, amp_d
     Each batch uses one forward pass; output masks are never filtered.
     """
     arrays = [np.asarray(value, dtype=np.float32) for value in images]
-    if len(arrays) != 3 or any(a.ndim != 3 for a in arrays) or any(a.shape != arrays[0].shape for a in arrays):
-        raise ValueError("Expected three aligned H,W,D arrays.")
+    expected_count = len(getattr(model, "active_modalities", ("cine", "psir", "t2w")))
+    if (not arrays or len(arrays) != expected_count or any(a.ndim != 3 for a in arrays)
+            or any(a.shape != arrays[0].shape for a in arrays)):
+        raise ValueError(f"Expected {expected_count} aligned H,W,D array(s).")
     if not all(np.isfinite(a).all() for a in arrays):
         raise ValueError("Non-finite inference inputs.")
     if batch_size < 1 or img_size < 32 or img_size % 16 or any(v < 1 for v in arrays[0].shape):
@@ -62,15 +64,16 @@ def main(argv=None):
     """Segment aligned NIfTI volumes on the input grid; ROI checkpoints consume the preprocessed ROI."""
     import nibabel as nib
     from ml_collections import ConfigDict
-    from preprocessing.preprocessing import MODALITIES, load_aligned_images
-    from training.models import model_from_config
+    from preprocessing.preprocessing import load_aligned_images
+    from training.models import canonical_model_config, model_from_config
+    from training.models.backbones.resnet_v2 import MODALITY_DIR_NAMES, normalize_modalities
     from training.trainer.trainer import load_checkpoint, resolve_device, resolve_amp, write_json
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--cine", required=True, help="Aligned bSSFP NIfTI")
-    parser.add_argument("--lge", required=True)
-    parser.add_argument("--t2w", required=True)
+    parser.add_argument("--cine", default=None, help="Aligned bSSFP NIfTI")
+    parser.add_argument("--lge", default=None)
+    parser.add_argument("--t2w", default=None)
     parser.add_argument("--output", required=True, help="New prediction .nii.gz path")
     parser.add_argument("--normalization", default=None, choices=("unit255", "unit", "percentile"),
                         help="Use the normalization chosen when packaging training data")
@@ -97,13 +100,20 @@ def main(argv=None):
     if not is_roi and args.normalization is None:
         parser.error("Specify the training --normalization for MyoPS380 NIfTI")
     args.normalization = args.normalization or "unit"
-    paths = dict(zip(MODALITIES, (args.cine, args.lge, args.t2w)))
-    images, spacing, affine, unit = load_aligned_images(paths, args.normalization)
+    model_cfg = canonical_model_config(checkpoint["model_config"])
+    active_mods = normalize_modalities(model_cfg.active_modalities)
+    cli_by_mod = {"cine": ("--cine", args.cine), "psir": ("--lge", args.lge), "t2w": ("--t2w", args.t2w)}
+    missing_flags = [cli_by_mod[m][0] for m in active_mods if not cli_by_mod[m][1]]
+    if missing_flags:
+        parser.error(f"Checkpoint requires active modalities {list(active_mods)}; missing {', '.join(missing_flags)}")
+    active_dirs = tuple(MODALITY_DIR_NAMES[m] for m in active_mods)
+    paths = {MODALITY_DIR_NAMES[m]: cli_by_mod[m][1] for m in active_mods}
+    images, spacing, affine, unit = load_aligned_images(paths, args.normalization, required_modalities=active_dirs)
     recorded = checkpoint.get("data_provenance", {}).get("metadata", {}).get("normalization")
     if is_roi:
         profile = ROI_PROFILES[dataset_id]
         axes = affine[:3, :3] / np.linalg.norm(affine[:3, :3], axis=0)
-        if (images["bSSFP"].shape[:2] != (128, 128) or unit != "mm"
+        if (images[active_dirs[0]].shape[:2] != (128, 128) or unit != "mm"
                 or not np.allclose(spacing[:2], profile["spacing_xy"], atol=1e-5)
                 or not np.allclose(axes.T @ axes, np.eye(3), atol=1e-4)):
             raise ValueError("Expected an exported 128x128 ROI on an orthogonal 1-mm in-plane MRI grid")
@@ -112,12 +122,12 @@ def main(argv=None):
     torch.set_num_threads(args.cpu_threads)
     device = resolve_device(args.device)
     amp = resolve_amp(args.amp, device)
-    model = model_from_config(ConfigDict(checkpoint["model_config"]), img_size=checkpoint["args"]["img_size"])
+    model = model_from_config(model_cfg, img_size=checkpoint["args"]["img_size"])
     model.load_state_dict(checkpoint["model"], strict=True)
     model.to(device).eval()
-    prediction = predict_volume(model, [images[m] for m in MODALITIES],
+    prediction = predict_volume(model, [images[m] for m in active_dirs],
                                 checkpoint["args"]["img_size"], args.batch_size, device, amp)
-    reference = nib.load(args.cine)
+    reference = nib.load(paths[active_dirs[0]])
     header = reference.header.copy()
     header.set_data_dtype(np.uint8)
     header.set_intent("label")

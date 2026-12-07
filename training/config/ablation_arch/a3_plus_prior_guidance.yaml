@@ -1,0 +1,11 @@
+# Architecture Ablation A3 (+ Biophysical Modality Prior Guidance):
+# Adds 3 modality-prior FPN auxiliary heads + detached 8-channel prior refinement.
+model:
+  use_split_early: true
+  use_fullres_stem: true
+  use_contrast_bottleneck: true
+  use_contrast_skip: true
+  use_modality_prior: true
+  use_dynamic_head: false
+loss:
+  mod_aux_weight: 0.25

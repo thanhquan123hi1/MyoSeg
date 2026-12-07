@@ -154,6 +154,12 @@ MODALITY_ALIASES: dict[str | int, str] = {
 }
 
 
+CANONICAL_MODALITIES = ("cine", "psir", "t2w")
+MODALITY_SAMPLE_KEYS = {"cine": "image", "psir": "image1", "t2w": "image2"}
+MODALITY_DIR_NAMES = {"cine": "bSSFP", "psir": "LGE", "t2w": "T2w"}
+CONTRAST_PAIRS = (("psir", "cine"), ("psir", "t2w"), ("t2w", "psir"), ("t2w", "cine"))
+
+
 def normalize_modality(modality: str | int) -> str:
     """Normalize modality names and indices to standard keys: 'cine', 'psir', 't2w'."""
     if isinstance(modality, str):
@@ -161,6 +167,29 @@ def normalize_modality(modality: str | int) -> str:
     else:
         key = modality
     return MODALITY_ALIASES.get(key, str(modality).lower())
+
+
+def normalize_modalities(modalities: Any = None) -> tuple[str, ...]:
+    """Validate and order an active modality subset into canonical ('cine', 'psir', 't2w') order."""
+    if modalities is None:
+        return CANONICAL_MODALITIES
+    if isinstance(modalities, str):
+        items = [part.strip() for part in modalities.replace(",", " ").split() if part.strip()]
+    elif isinstance(modalities, (list, tuple)):
+        items = list(modalities)
+    else:
+        raise ValueError("active_modalities must be a nonempty sequence of modality names")
+    if not items:
+        raise ValueError("active_modalities must contain at least one modality")
+    seen: list[str] = []
+    for item in items:
+        mod = normalize_modality(item)
+        if mod not in CANONICAL_MODALITIES:
+            raise ValueError(f"Unknown modality {item!r}; expected a subset of {CANONICAL_MODALITIES}")
+        if mod in seen:
+            raise ValueError(f"Duplicate modality {mod!r} in active_modalities")
+        seen.append(mod)
+    return tuple(m for m in CANONICAL_MODALITIES if m in seen)
 
 
 class FiLMAdapter(nn.Module):
@@ -212,6 +241,8 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         gradient_checkpointing: bool = False,
         modalities: tuple[str, ...] = ("cine", "psir", "t2w"),
         use_film: bool = True,
+        use_split_early: bool = True,
+        use_fullres_stem: bool = True,
     ):
         super().__init__()
         if config is not None:
@@ -250,8 +281,10 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         self.width = width
         self.fullres_skip_channels = max(width // 2, 16)
         self.gradient_checkpointing = gradient_checkpointing
-        self.modalities = tuple(modalities)
+        self.modalities = normalize_modalities(modalities)
         self.use_film = bool(use_film)
+        self.use_split_early = bool(use_split_early)
+        self.use_fullres_stem = bool(use_fullres_stem)
 
         s3_ch = self.fullres_skip_channels
         gn_s3 = min(8, s3_ch)
@@ -289,34 +322,31 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
             })
 
         # 1. Full-resolution 128x128 modality stems (skip3 @ H x W)
-        self.stem128_cine = _make_stem128()
-        self.stem128_psir = _make_stem128()
-        self.stem128_t2w = _make_stem128()
-        self.stems128 = nn.ModuleDict({
-            "cine": self.stem128_cine,
-            "psir": self.stem128_psir,
-            "t2w": self.stem128_t2w,
-        })
+        if self.use_fullres_stem:
+            if self.use_split_early:
+                for mod in self.modalities:
+                    setattr(self, f"stem128_{mod}", _make_stem128())
+                self.stems128 = nn.ModuleDict({mod: getattr(self, f"stem128_{mod}") for mod in self.modalities})
+            else:
+                self.stem128_shared = _make_stem128()
+                self.stems128 = None
+        else:
+            self.stems128 = None
 
-        # 2. Independent 7x7 stride-2 stems (skip2 @ H/2 x W/2)
-        self.stem_cine = _make_stem64()
-        self.stem_psir = _make_stem64()
-        self.stem_t2w = _make_stem64()
-        self.stems = nn.ModuleDict({
-            "cine": self.stem_cine,
-            "psir": self.stem_psir,
-            "t2w": self.stem_t2w,
-        })
+        # 2. 7x7 stride-2 stems (skip2 @ H/2 x W/2) and early stages block1 (H/4) & block2 (H/8)
+        if self.use_split_early:
+            for mod in self.modalities:
+                setattr(self, f"stem_{mod}", _make_stem64())
+            self.stems = nn.ModuleDict({mod: getattr(self, f"stem_{mod}") for mod in self.modalities})
 
-        # 3. Independent early stages block1 (H/4) & block2 (H/8) per modality
-        self.early_cine = _make_early_branch()
-        self.early_psir = _make_early_branch()
-        self.early_t2w = _make_early_branch()
-        self.early_trunks = nn.ModuleDict({
-            "cine": self.early_cine,
-            "psir": self.early_psir,
-            "t2w": self.early_t2w,
-        })
+            for mod in self.modalities:
+                setattr(self, f"early_{mod}", _make_early_branch())
+            self.early_trunks = nn.ModuleDict({mod: getattr(self, f"early_{mod}") for mod in self.modalities})
+        else:
+            self.stem_shared = _make_stem64()
+            self.stems = None
+            self.early_shared = _make_early_branch()
+            self.early_trunks = None
 
         # 4. Shared max-pool + deep semantic stage block3 (H/16) + FiLM3
         self.pool = nn.MaxPool2d(kernel_size=3, stride=2, padding=0)
@@ -329,7 +359,9 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
 
     def _resolve_mod(self, modality_name: str | int) -> str:
         mod = normalize_modality(modality_name)
-        return mod if mod in self.stems else "cine"
+        if mod not in self.modalities:
+            raise ValueError(f"Modality {modality_name!r} is not active (active={self.modalities})")
+        return mod
 
     def _run_block(self, block, x):
         if self.gradient_checkpointing and self.training and torch.is_grad_enabled():
@@ -347,9 +379,12 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         height, width = x.shape[2:]
         mod = self._resolve_mod(modality_name)
 
-        s3 = self.stems128[mod](x)
-        s2 = self.stems[mod](x)
-        early = self.early_trunks[mod]
+        if self.use_fullres_stem:
+            s3 = self.stems128[mod](x) if self.use_split_early else self.stem128_shared(x)
+        else:
+            s3 = None
+        s2 = self.stems[mod](x) if self.use_split_early else self.stem_shared(x)
+        early = self.early_trunks[mod] if self.use_split_early else self.early_shared
 
         h = self.pool(s2)
         h = self._run_block(early["block1"], h)
@@ -370,7 +405,8 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         if self.film3 is not None:
             h = self.film3(h, mod)
 
-        return h, [s0, s1, s2, s3]
+        skips = [s0, s1, s2, s3] if s3 is not None else [s0, s1, s2]
+        return h, skips
 
     def forward(
         self, x: torch.Tensor, modality_name: str | int = "cine"
@@ -378,12 +414,13 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         return self.forward_modality(x, modality_name)
 
     def forward_multimodal(
-        self, cine: torch.Tensor, psir: torch.Tensor, t2w: torch.Tensor
+        self, *modalities: torch.Tensor
     ) -> dict[str, tuple[torch.Tensor, list[torch.Tensor]]]:
+        if len(modalities) != len(self.modalities):
+            raise ValueError(f"Expected {len(self.modalities)} modalities {self.modalities}, got {len(modalities)}")
         return {
-            "cine": self.forward_modality(cine, "cine"),
-            "psir": self.forward_modality(psir, "psir"),
-            "t2w": self.forward_modality(t2w, "t2w"),
+            mod: self.forward_modality(image, mod)
+            for mod, image in zip(self.modalities, modalities)
         }
 
     @staticmethod
@@ -400,8 +437,9 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
                 yield f"{prefix}/gn_proj/bias", unit.gn_proj.bias, False
 
     def _reference_pretrained_parameters(self):
-        yield from self._iter_block_params("block1", self.early_cine["block1"])
-        yield from self._iter_block_params("block2", self.early_cine["block2"])
+        ref_early = self.early_trunks[self.modalities[0]] if self.use_split_early else self.early_shared
+        yield from self._iter_block_params("block1", ref_early["block1"])
+        yield from self._iter_block_params("block2", ref_early["block2"])
         yield from self._iter_block_params("block3", self.block3)
 
     def validate_pretrained(self, weights):
@@ -423,9 +461,10 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
 
     @torch.no_grad()
     def load_from(self, weights):
-        """Load pretrained JAX TransUNet weights into all 3 early branches, stems, and shared block3."""
+        """Load pretrained JAX TransUNet weights into active early branches, stems, and shared block3."""
         self.validate_pretrained(weights)
-        for early in (self.early_cine, self.early_psir, self.early_t2w):
+        early_branches = self.early_trunks.values() if self.use_split_early else (self.early_shared,)
+        for early in early_branches:
             for block_name in ("block1", "block2"):
                 for key, parameter, is_conv in self._iter_block_params(block_name, early[block_name]):
                     actual_key = _find_key(weights, key)
@@ -437,12 +476,13 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
             tensor = np2th(weights[actual_key], conv=is_conv)
             parameter.copy_(tensor if is_conv else tensor.reshape(-1))
 
+        stem_branches = self.stems.values() if self.use_split_early else (self.stem_shared,)
         root_key = _find_key(weights, "conv_root/kernel")
         if root_key is not None:
             w_root = np2th(weights[root_key], conv=True)
             if w_root.ndim == 4 and w_root.shape[1] == 3:
                 w_stem = w_root.mean(dim=1, keepdim=True)
-                for stem in (self.stem_cine, self.stem_psir, self.stem_t2w):
+                for stem in stem_branches:
                     if stem.conv.weight.shape == w_stem.shape:
                         stem.conv.weight.copy_(w_stem)
 
@@ -451,7 +491,7 @@ class SplitEarlySharedDeepResNetV2(nn.Module):
         if gn_scale_key is not None and gn_bias_key is not None:
             gn_scale = np2th(weights[gn_scale_key]).view(-1)
             gn_bias = np2th(weights[gn_bias_key]).view(-1)
-            for stem in (self.stem_cine, self.stem_psir, self.stem_t2w):
+            for stem in stem_branches:
                 if stem.gn.weight.shape == gn_scale.shape:
                     stem.gn.weight.copy_(gn_scale)
                     stem.gn.bias.copy_(gn_bias)

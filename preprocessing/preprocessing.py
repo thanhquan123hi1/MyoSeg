@@ -115,16 +115,17 @@ def create_patient_splits(case_ids, seed=42, test_fraction=0.2, val_fraction=0.2
     return {"train": sorted(set(remaining) - val), "val": sorted(val), "test_vol": sorted(test)}
 
 
-def load_aligned_images(paths, normalization="unit255"):
-    """Read three co-registered images without requiring a target mask.
+def load_aligned_images(paths, normalization="unit255", required_modalities=MODALITIES):
+    """Read co-registered images without requiring a target mask.
 
     Return image dictionary, native spacing, affine and declared spatial unit.
     Unknown units remain unknown and must never be presented as millimetres.
     """
-    if set(paths) != set(MODALITIES):
-        raise ValueError(f"Expected modality paths {MODALITIES}.")
+    expected_modalities = tuple(required_modalities)
+    if not expected_modalities or set(paths) != set(expected_modalities):
+        raise ValueError(f"Expected modality paths {expected_modalities}.")
     volumes = {name: nib.load(str(path)) for name, path in paths.items()}
-    reference = volumes["bSSFP"]
+    reference = volumes[expected_modalities[0]]
     if len(reference.shape) != 3 or any(size == 0 for size in reference.shape):
         raise ValueError("Expected a nonempty 3D image volume.")
     for name, volume in volumes.items():

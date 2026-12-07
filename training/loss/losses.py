@@ -272,14 +272,22 @@ class SegmentationLoss(nn.Module):
                 boundary_loss = ((err.sum(dim=(0, 2, 3)) / fg_denom) * region_weights).sum()
 
         if mod_aux is not None:
-            if self.mod_aux_weight > 0 and "aux_cine" in mod_aux:
+            if self.mod_aux_weight > 0:
                 t_ring = (target > 0).long()
-                t_psir = torch.where(target == 3, 2, t_ring)
-                t_t2w = torch.where((target == 2) | (target == 3), 2, (target == 1).long())
-                aux_loss = (self._aux_ce_dice(mod_aux["aux_cine"], t_ring, (0.5, 1.0))
-                            + self._aux_ce_dice(mod_aux["aux_psir"], t_psir, (0.5, 1.0, 1.15))
-                            + self._aux_ce_dice(mod_aux["aux_t2w"], t_t2w, (0.5, 1.1, 1.1))) / 3.0
-            if self.mod_contrast_weight > 0 and "emb_cine" in mod_aux:
+                aux_terms = []
+                if "aux_cine" in mod_aux:
+                    aux_terms.append(self._aux_ce_dice(mod_aux["aux_cine"], t_ring, (0.5, 1.0)))
+                if "aux_psir" in mod_aux:
+                    t_psir = torch.where(target == 3, 2, t_ring)
+                    aux_terms.append(self._aux_ce_dice(mod_aux["aux_psir"], t_psir, (0.5, 1.0, 1.15)))
+                if "aux_t2w" in mod_aux:
+                    t_t2w = torch.where((target == 2) | (target == 3), 2, (target == 1).long())
+                    aux_terms.append(self._aux_ce_dice(mod_aux["aux_t2w"], t_t2w, (0.5, 1.1, 1.1)))
+                if aux_terms:
+                    aux_loss = sum(aux_terms) / len(aux_terms)
+            if self.mod_contrast_weight > 0 and any(
+                k in mod_aux for k in ("emb_cine", "emb_psir", "emb_t2w", "emb_fused")
+            ):
                 proto_loss = self._compute_proto_phys_v2_contrastive(mod_aux, target)
 
         total = ce * self.ce_weight + dice * self.dice_weight

@@ -4,6 +4,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from training.models.backbones.resnet_v2 import CANONICAL_MODALITIES, normalize_modalities
+
 
 def _gn_groups(channels: int, max_groups: int = 8) -> int:
     for g in range(min(max_groups, channels), 0, -1):
@@ -88,6 +90,7 @@ class ModalityPriorAuxHeads(nn.Module):
         fpn_dim: int = 32,
         embed_dim: int = 64,
         use_contrast: bool = True,
+        modalities: tuple[str, ...] = CANONICAL_MODALITIES,
     ):
         super().__init__()
         self.skip_channels = tuple(skip_channels)
@@ -95,7 +98,16 @@ class ModalityPriorAuxHeads(nn.Module):
         self.fpn_dim = fpn_dim
         self.embed_dim = embed_dim
         self.use_contrast = bool(use_contrast)
+        self.modalities = normalize_modalities(modalities)
         self.has_skip3 = len(self.skip_channels) >= 4 and self.skip_channels[3] > 0
+
+        prior_channels = (
+            len(self.modalities)
+            + 2
+            + int("psir" in self.modalities)
+            + int("t2w" in self.modalities)
+            + int("psir" in self.modalities and "t2w" in self.modalities)
+        )
 
         s0, s1, s2 = self.skip_channels[:3]
         s3 = self.skip_channels[3] if self.has_skip3 else 0
@@ -135,14 +147,18 @@ class ModalityPriorAuxHeads(nn.Module):
                 nn.Conv2d(embed_dim, embed_dim, kernel_size=1, bias=True),
             )
 
+        head_classes = {"cine": 2, "psir": 3, "t2w": 3}
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(202771 + sum(self.skip_channels) + sum(self.dec_channels))
-            self.head_cine = _make_fpn_head(2)
-            self.head_psir = _make_fpn_head(3)
-            self.head_t2w = _make_fpn_head(3)
+            for mod in CANONICAL_MODALITIES:
+                setattr(
+                    self,
+                    f"head_{mod}",
+                    _make_fpn_head(head_classes[mod]) if mod in self.modalities else None,
+                )
 
             self.prior_fuse = nn.Sequential(
-                nn.Conv2d(d4_ch + 8, d4_ch, kernel_size=1, bias=False),
+                nn.Conv2d(d4_ch + prior_channels, d4_ch, kernel_size=1, bias=False),
                 nn.GroupNorm(num_groups=gn_d4, num_channels=d4_ch),
                 nn.ReLU(inplace=True),
                 nn.Conv2d(d4_ch, d4_ch, kernel_size=3, padding=1, bias=False),
@@ -152,14 +168,18 @@ class ModalityPriorAuxHeads(nn.Module):
 
             if self.use_contrast:
                 # 2 spatial scales ordered [H/2 (64x64), H/4 (32x32)]
-                self.embed_cine = nn.ModuleList([_make_embed_proj(s2), _make_embed_proj(s1)])
-                self.embed_psir = nn.ModuleList([_make_embed_proj(s2), _make_embed_proj(s1)])
-                self.embed_t2w = nn.ModuleList([_make_embed_proj(s2), _make_embed_proj(s1)])
+                for mod in CANONICAL_MODALITIES:
+                    if mod in self.modalities:
+                        setattr(self, f"embed_{mod}", nn.ModuleList([_make_embed_proj(s2), _make_embed_proj(s1)]))
+                    else:
+                        setattr(self, f"embed_{mod}", None)
                 self.embed_fused = nn.ModuleList([_make_embed_proj(d3_ch), _make_embed_proj(d2_ch)])
 
-                self.protos_cine = nn.Parameter(torch.randn(2, 2, embed_dim) * 0.1)
-                self.protos_psir = nn.Parameter(torch.randn(2, 2, embed_dim) * 0.1)
-                self.protos_t2w = nn.Parameter(torch.randn(2, 2, embed_dim) * 0.1)
+                for mod in CANONICAL_MODALITIES:
+                    if mod in self.modalities:
+                        setattr(self, f"protos_{mod}", nn.Parameter(torch.randn(2, 2, embed_dim) * 0.1))
+                    else:
+                        self.register_parameter(f"protos_{mod}", None)
                 self.protos_fused = nn.Parameter(torch.randn(2, 3, embed_dim) * 0.1)
             else:
                 self.embed_cine = None
@@ -191,9 +211,7 @@ class ModalityPriorAuxHeads(nn.Module):
     def forward_with_prior(
         self,
         d4: torch.Tensor,
-        skips_cine: list[torch.Tensor],
-        skips_psir: list[torch.Tensor],
-        skips_t2w: list[torch.Tensor],
+        skips_by_mod: dict[str, list[torch.Tensor]],
         d2: torch.Tensor,
         d3: torch.Tensor,
         target_hw: tuple[int, int],
@@ -201,49 +219,57 @@ class ModalityPriorAuxHeads(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, object]]:
         out: dict[str, object] = {}
         if use_prior_guidance:
-            aux_cine = self._run_fpn(self.head_cine, skips_cine, target_hw)
-            aux_psir = self._run_fpn(self.head_psir, skips_psir, target_hw)
-            aux_t2w = self._run_fpn(self.head_t2w, skips_t2w, target_hw)
+            aux_logits = {
+                mod: self._run_fpn(getattr(self, f"head_{mod}"), skips_by_mod[mod], target_hw)
+                for mod in self.modalities
+            }
 
             with torch.no_grad():
-                probs_c = aux_cine.float().softmax(1)
-                probs_p = aux_psir.float().softmax(1)
-                probs_t = aux_t2w.float().softmax(1)
+                probs = {mod: aux_logits[mod].float().softmax(1) for mod in self.modalities}
+                ring_probs: dict[str, torch.Tensor] = {}
+                if "cine" in probs:
+                    ring_probs["cine"] = probs["cine"][:, 1:2]
+                if "psir" in probs:
+                    ring_probs["psir"] = probs["psir"][:, 1:2] + probs["psir"][:, 2:3]
+                if "t2w" in probs:
+                    ring_probs["t2w"] = probs["t2w"][:, 1:2] + probs["t2w"][:, 2:3]
 
-                p_ring_c = probs_c[:, 1:2]
-                p_ring_p = probs_p[:, 1:2] + probs_p[:, 2:3]
-                p_ring_t = probs_t[:, 1:2] + probs_t[:, 2:3]
-                p_scar_p = probs_p[:, 2:3]
-                p_aar_t = probs_t[:, 2:3]
-                p_union_ring = torch.maximum(p_ring_c, torch.maximum(p_ring_p, p_ring_t))
-                p_mean_ring = (p_ring_c + p_ring_p + p_ring_t) / 3.0
-                p_pure_edema = torch.relu(p_aar_t - p_scar_p)
+                ring_list = [ring_probs[mod] for mod in self.modalities]
+                p_union_ring = ring_list[0]
+                for p_ring in ring_list[1:]:
+                    p_union_ring = torch.maximum(p_union_ring, p_ring)
+                p_mean_ring = sum(ring_list) / len(ring_list)
 
-                prior_map = torch.cat(
-                    (p_ring_c, p_ring_p, p_ring_t, p_union_ring, p_mean_ring, p_scar_p, p_aar_t, p_pure_edema),
-                    dim=1,
-                )
+                prior_parts = list(ring_list) + [p_union_ring, p_mean_ring]
+                if "psir" in probs:
+                    p_scar_p = probs["psir"][:, 2:3]
+                    prior_parts.append(p_scar_p)
+                if "t2w" in probs:
+                    p_aar_t = probs["t2w"][:, 2:3]
+                    prior_parts.append(p_aar_t)
+                if "psir" in probs and "t2w" in probs:
+                    prior_parts.append(torch.relu(p_aar_t - p_scar_p))
+
+                prior_map = torch.cat(prior_parts, dim=1)
                 wall_mask: torch.Tensor | None = (0.85 * p_mean_ring + 0.15 * p_union_ring).clamp(0.0, 1.0)
 
             d4_refined = F.relu(
                 d4 + self.prior_gamma * self.prior_fuse(torch.cat((d4, prior_map.to(d4.dtype)), dim=1)),
                 inplace=True,
             )
-            out["aux_cine"] = aux_cine
-            out["aux_psir"] = aux_psir
-            out["aux_t2w"] = aux_t2w
+            for mod in self.modalities:
+                out[f"aux_{mod}"] = aux_logits[mod]
         else:
             d4_refined = d4
             wall_mask = None
 
-        if self.training and self.use_contrast and self.embed_cine is not None:
-            out["emb_cine"] = [proj(s) for proj, s in zip(self.embed_cine, (skips_cine[2], skips_cine[1]))]
-            out["emb_psir"] = [proj(s) for proj, s in zip(self.embed_psir, (skips_psir[2], skips_psir[1]))]
-            out["emb_t2w"] = [proj(s) for proj, s in zip(self.embed_t2w, (skips_t2w[2], skips_t2w[1]))]
+        if self.training and self.use_contrast and self.embed_fused is not None:
+            for mod in self.modalities:
+                embeds = getattr(self, f"embed_{mod}")
+                skips = skips_by_mod[mod]
+                out[f"emb_{mod}"] = [proj(s) for proj, s in zip(embeds, (skips[2], skips[1]))]
+                out[f"protos_{mod}"] = getattr(self, f"protos_{mod}")
             out["emb_fused"] = [proj(d) for proj, d in zip(self.embed_fused, (d3, d2))]
-            out["protos_cine"] = self.protos_cine
-            out["protos_psir"] = self.protos_psir
-            out["protos_t2w"] = self.protos_t2w
             out["protos_fused"] = self.protos_fused
         return d4_refined, wall_mask, out
 

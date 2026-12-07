@@ -1,0 +1,11 @@
+# Architecture Ablation A0 (Baseline):
+# Shared ResNetV2-50 encoder + Concat Bottleneck + Mean Skip + Static 1x1 Head.
+model:
+  use_split_early: false
+  use_fullres_stem: false
+  use_contrast_bottleneck: false
+  use_contrast_skip: false
+  use_modality_prior: false
+  use_dynamic_head: false
+loss:
+  mod_aux_weight: 0.0

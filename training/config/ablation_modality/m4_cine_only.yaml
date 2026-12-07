@@ -1,0 +1,4 @@
+# Modality Ablation M4: Single modality CINE (bSSFP) only.
+model:
+  active_modalities:
+  - cine

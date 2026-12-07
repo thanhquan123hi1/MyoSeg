@@ -1,0 +1,4 @@
+# Modality Ablation M6: Single modality T2w only.
+model:
+  active_modalities:
+  - t2w

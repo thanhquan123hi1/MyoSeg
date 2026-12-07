@@ -1,0 +1,11 @@
+# Architecture Ablation A1 (+ Split-Early & Full-Res 128x128 Stem):
+# Adds modality-specific early branches + FiLM3 + 128x128 full-res boundary stem.
+model:
+  use_split_early: true
+  use_fullres_stem: true
+  use_contrast_bottleneck: false
+  use_contrast_skip: false
+  use_modality_prior: false
+  use_dynamic_head: false
+loss:
+  mod_aux_weight: 0.0

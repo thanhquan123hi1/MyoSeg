@@ -1,0 +1,5 @@
+# Modality Ablation M2: CINE + T2w (without PSIR/LGE).
+model:
+  active_modalities:
+  - cine
+  - t2w

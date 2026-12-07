@@ -1,0 +1,11 @@
+# Architecture Ablation A2 (+ Contrast Fusion: Bottleneck + SSPA + Anatomy Skip + Gates):
+# Adds 4-way symmetric contrast bottleneck, SSPA, and wall-gated contrast skip fusion.
+model:
+  use_split_early: true
+  use_fullres_stem: true
+  use_contrast_bottleneck: true
+  use_contrast_skip: true
+  use_modality_prior: false
+  use_dynamic_head: false
+loss:
+  mod_aux_weight: 0.0

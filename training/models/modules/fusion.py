@@ -3,6 +3,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from training.models.backbones.resnet_v2 import CANONICAL_MODALITIES, CONTRAST_PAIRS, normalize_modalities
+
 
 class SSPA_AttentionGate(nn.Module):
     """Multi-Level Skip Attention Gate incorporating directional strip pooling and spatial-channel filtering.
@@ -169,12 +171,24 @@ def _spatial_desc(x):
 class _BaseAnatMeanContrastSkipFusion(nn.Module):
     """Shared wall-gated myocardial-mean contrast extraction for S3AnatMean skip variants."""
 
-    def _init_anat_mean_dims(self, channels: int) -> tuple[int, int, int]:
+    def _init_anat_mean_dims(
+        self, channels: int, modalities: tuple[str, ...] = CANONICAL_MODALITIES
+    ) -> tuple[int, int, int, int]:
         if channels < 1:
             raise ValueError("channels must be positive")
         self.channels = channels
+        self.modalities = normalize_modalities(modalities)
+        self.contrast_pairs = tuple(
+            (a, b) for a, b in CONTRAST_PAIRS if a in self.modalities and b in self.modalities
+        )
+        self.wall_dev_modalities = (
+            self.modalities
+            if len(self.modalities) == 1
+            else tuple(m for m in ("psir", "t2w") if m in self.modalities)
+        )
         mid = max(channels // 2, 32)
-        return mid, _gn_groups(mid, 16), _gn_groups(channels, 16)
+        in_terms = len(self.contrast_pairs) + len(self.wall_dev_modalities)
+        return mid, _gn_groups(mid, 16), _gn_groups(channels, 16), mid * in_terms + 1
 
     def _init_anat_mean_projections(self, channels: int, mid: int) -> None:
         self.align_proj = _build_align_proj(channels, mid)
@@ -185,27 +199,28 @@ class _BaseAnatMeanContrastSkipFusion(nn.Module):
         return ((feat.float() * weight_fp32).sum(dim=(2, 3), keepdim=True) / denom).to(feat.dtype)
 
     def _anat_mean_features(
-        self, cine: torch.Tensor, psir: torch.Tensor, t2w: torch.Tensor
+        self, *feats: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        base = (cine + psir + t2w) / 3.0
-        q_cine = self.align_proj(cine)
-        k_psir = self.align_proj(psir)
-        k_t2w = self.align_proj(t2w)
+        if len(feats) != len(self.modalities):
+            raise ValueError(f"Expected {len(self.modalities)} modality skips {self.modalities}, got {len(feats)}")
+        base = sum(feats) / len(feats)
+        aligned = {m: self.align_proj(x) for m, x in zip(self.modalities, feats)}
+        anchor = aligned["cine"] if "cine" in aligned else aligned[self.modalities[0]]
 
         sp = torch.cat(
-            (_spatial_desc(q_cine), _spatial_desc(base)),
+            (_spatial_desc(anchor), _spatial_desc(base)),
             dim=1,
         )
         g_wall = self.wall_gate(sp)
         w_fp32 = g_wall.float()
         denom = w_fp32.sum(dim=(2, 3), keepdim=True).clamp_min(1e-4)
-        mu_psir = self._wall_mean(k_psir, w_fp32, denom)
-        mu_t2w = self._wall_mean(k_t2w, w_fp32, denom)
 
-        d_scar_cine, d_scar_t2, d_edema_pure, d_aar = _compute_4way_contrasts(q_cine, k_psir, k_t2w)
-        d_psir_wall = torch.relu(k_psir - mu_psir) * g_wall
-        d_t2w_wall = torch.relu(k_t2w - mu_t2w) * g_wall
-        feat = torch.cat((d_scar_cine, d_scar_t2, d_edema_pure, d_aar, d_psir_wall, d_t2w_wall, g_wall), dim=1)
+        parts = [torch.relu(aligned[a] - aligned[b]) for a, b in self.contrast_pairs]
+        for m in self.wall_dev_modalities:
+            mu_m = self._wall_mean(aligned[m], w_fp32, denom)
+            parts.append(torch.relu(aligned[m] - mu_m) * g_wall)
+        parts.append(g_wall)
+        feat = torch.cat(parts, dim=1)
         return base, feat
 
 
@@ -220,14 +235,14 @@ class AnatMeanNormalizedContrastSkipFusion(_BaseAnatMeanContrastSkipFusion):
         and stays positive inside Scar even when raw PSIR < CINE as in dark-core cases).
     """
 
-    def __init__(self, channels: int):
+    def __init__(self, channels: int, modalities: tuple[str, ...] = CANONICAL_MODALITIES):
         super().__init__()
-        mid, gn_mid, gn_out = self._init_anat_mean_dims(channels)
+        mid, gn_mid, gn_out, in_ch = self._init_anat_mean_dims(channels, modalities)
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(202672 + channels)
             self._init_anat_mean_projections(channels, mid)
             self.contrast_fuse = nn.Sequential(
-                nn.Conv2d(mid * 6 + 1, mid, kernel_size=1, bias=False),
+                nn.Conv2d(in_ch, mid, kernel_size=1, bias=False),
                 nn.GroupNorm(num_groups=gn_mid, num_channels=mid),
                 nn.ReLU(inplace=True),
                 nn.Conv2d(mid, mid, kernel_size=3, padding=1, bias=False),
@@ -238,6 +253,6 @@ class AnatMeanNormalizedContrastSkipFusion(_BaseAnatMeanContrastSkipFusion):
             )
             self.gamma = nn.Parameter(torch.zeros(1, channels, 1, 1))
 
-    def forward(self, cine: torch.Tensor, psir: torch.Tensor, t2w: torch.Tensor) -> torch.Tensor:
-        base, feat = self._anat_mean_features(cine, psir, t2w)
+    def forward(self, *feats: torch.Tensor) -> torch.Tensor:
+        base, feat = self._anat_mean_features(*feats)
         return base + self.gamma * self.contrast_fuse(feat)

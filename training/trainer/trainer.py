@@ -36,16 +36,28 @@ from training.optimization import (
     OPTIMIZATION_PROTOCOL, build_optimizer, build_scheduler, validate_optimization_checkpoint,
 )
 from training.models import canonical_model_config
+from training.models.backbones.resnet_v2 import CANONICAL_MODALITIES, MODALITY_SAMPLE_KEYS, normalize_modalities
 from training.metrics.surface_distance import protocol_for_dataset, benchmark_protocol_matches, dataset_rows, summarize_dataset_rows
 
 
-def validate_volumes(model, dataset, img_size, batch_size, device, amp_dtype, dataset_id="myops380"):
+def validate_volumes(
+    model,
+    dataset,
+    img_size,
+    batch_size,
+    device,
+    amp_dtype,
+    dataset_id="myops380",
+    active_modalities=None,
+):
     """Selection uses native-grid full patients, never pixel-pooled slice scores."""
+    mods = normalize_modalities(active_modalities or getattr(model, "active_modalities", CANONICAL_MODALITIES))
+    sample_keys = [MODALITY_SAMPLE_KEYS[m] for m in mods]
     rows = []
     for sample in dataset:
         if dataset_id != "myops380" and not sample["has_geometry"]:
             raise ValueError("MyoPS++ validation requires native mm geometry")
-        prediction = predict_volume(model, [sample[k] for k in ("image", "image1", "image2")],
+        prediction = predict_volume(model, [sample[k] for k in sample_keys],
                                     img_size, batch_size, device, amp_dtype)
         rows.extend(dataset_rows(prediction, sample["label"], sample["case_name"], compute_distance=False,
                                  dataset_id=dataset_id, spacing=sample.get("spacing")))
@@ -265,9 +277,11 @@ def run_epoch(
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
     started = time.perf_counter()
+    active_mods = normalize_modalities(getattr(model, "active_modalities", CANONICAL_MODALITIES))
+    sample_keys = [MODALITY_SAMPLE_KEYS[m] for m in active_mods]
     with torch.set_grad_enabled(training):
         for batch_index, batch in enumerate(loader):
-            images = [batch[key].to(device, non_blocking=loader.pin_memory) for key in ("image", "image1", "image2")]
+            images = [batch[key].to(device, non_blocking=loader.pin_memory) for key in sample_keys]
             target = batch["label"].to(device, non_blocking=loader.pin_memory)
             batch_count = target.shape[0]
             with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):

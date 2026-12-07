@@ -19,7 +19,8 @@ from training.config.config_utils import (
     load_merged_config,
     resolve_training_list_dir,
 )
-from training.models import canonical_model_config, model_from_config
+from training.models import ARCH_ABLATION_FLAGS, canonical_model_config, model_from_config
+from training.models.backbones.resnet_v2 import CANONICAL_MODALITIES, normalize_modalities
 from training.loss.losses import LOSS_DEFAULTS, SegmentationLoss
 from training.dataset.benchmark_profiles import DATASET_IDS, MYOPSPP_DATASET
 from training.run_layout import RunLayout, is_final_checkpoint
@@ -92,6 +93,21 @@ def build_parser():
         default=False,
         help="recompute encoder blocks to reduce activation memory",
     )
+    parser.add_argument(
+        "--active-modalities",
+        type=str,
+        nargs="+",
+        default=list(CANONICAL_MODALITIES),
+        help="active input modalities (subset of cine, psir, t2w)",
+    )
+    for flag in ARCH_ABLATION_FLAGS:
+        parser.add_argument(
+            "--" + flag.replace("_", "-"),
+            dest=flag,
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help=f"enable/disable {flag} architectural component",
+        )
     parser.add_argument("--clip-grad", type=float, default=0.0)
     parser.add_argument("--num-workers", "--num_workers", dest="num_workers", type=int, default=4)
     parser.add_argument("--pin-memory", action=argparse.BooleanOptionalAction, default=None)
@@ -205,7 +221,11 @@ def parse_args(argv=None):
         parser.error("Use either --run-id or --output-dir")
     if merged["model"].get("num_classes", 4) != 4:
         parser.error("This data contract requires four canonical classes")
-    canonical_model_config(merged["model"])
+    try:
+        args.active_modalities = list(normalize_modalities(args.active_modalities))
+        canonical_model_config(merged["model"])
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.accum_steps != 1:
         parser.error("The SplitFuse batch Dice and regional losses require accum_steps=1")
     try:
@@ -226,7 +246,12 @@ def _load_initial_weights(model, path):
 def model_config_from_args(args, merged):
     config = canonical_model_config(merged["model"])
     config.gradient_checkpointing = args.gradient_checkpointing
-    if "use_prior_guidance" in merged["model"]:
+    config.active_modalities = list(normalize_modalities(getattr(args, "active_modalities", CANONICAL_MODALITIES)))
+    for flag in ARCH_ABLATION_FLAGS:
+        config[flag] = bool(getattr(args, flag, True))
+    if not config.use_modality_prior:
+        config.use_prior_guidance = False
+    elif "use_prior_guidance" in merged["model"]:
         config.use_prior_guidance = bool(merged["model"]["use_prior_guidance"])
     else:
         config.use_prior_guidance = bool(args.mod_aux_weight > 0)

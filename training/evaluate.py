@@ -22,6 +22,7 @@ from training.dataset.myops_dataset import MyopsDataset
 from training.predict import predict_volume
 from training.metrics.surface_distance import protocol_for_dataset, benchmark_protocol_matches, dataset_rows, summarize_dataset_rows
 from training.models import model_from_config
+from training.models.backbones.resnet_v2 import CANONICAL_MODALITIES, MODALITY_SAMPLE_KEYS, normalize_modalities
 from training.run_layout import RunLayout
 from training.protocol import metric_protocol, validate_training_checkpoint
 from training.provenance import code_provenance
@@ -84,6 +85,8 @@ def main(argv=None):
     amp_dtype = resolve_amp(args.amp, device)
 
     config = ConfigDict(checkpoint["model_config"])
+    active_modalities = normalize_modalities(config.get("active_modalities", CANONICAL_MODALITIES))
+    sample_keys = [MODALITY_SAMPLE_KEYS[m] for m in active_modalities]
     model = model_from_config(config, img_size=checkpoint["args"]["img_size"], num_classes=4)
     model.load_state_dict(checkpoint["model"], strict=True)
     model.to(device).eval()
@@ -149,7 +152,7 @@ def main(argv=None):
             case = sample["case_name"]
             if dataset_id != "myops380" and not sample["has_geometry"]:
                 raise ValueError(f"{case}: MyoPS++ evaluation requires mm geometry of the evaluation grid")
-            images = [sample[k] for k in ("image", "image1", "image2")]
+            images = [sample[k] for k in sample_keys]
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             started = time.perf_counter()
@@ -217,6 +220,7 @@ def main(argv=None):
             amp_skipped_updates=checkpoint.get("amp_skipped_updates"),
             initialization=checkpoint.get("initialization"),
             architecture=config.architecture,
+            active_modalities=list(active_modalities),
             split=args.split,
             case_count=len(dataset),
             inference_seconds=total_seconds,

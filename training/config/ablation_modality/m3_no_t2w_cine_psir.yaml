@@ -1,0 +1,5 @@
+# Modality Ablation M3: CINE + PSIR/LGE (without T2w).
+model:
+  active_modalities:
+  - cine
+  - psir
