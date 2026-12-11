@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize Progressive Architecture Ablation (A0 -> A3 -> Full SplitFuse) into CSV and Markdown tables."""
+"""Summarize Official 3-Block Factorial Architecture Ablation (C04 -> A4 Full SplitFuse) into CSV and Markdown tables."""
 from __future__ import annotations
 
 import argparse
@@ -10,89 +10,91 @@ import shutil
 import numpy as np
 
 
-DEFAULT_SEEDS = (1234, 1098, 1024, 2026)
+DEFAULT_SEEDS = (1234, 1098, 1024, 2026, 6868)
 
 VARIANTS = [
     {
-        "code": "A0",
-        "tag": "A0_Baseline",
-        "label": "A0 (Baseline)",
-        "yaml": "training/config/ablation_arch/a0_baseline.yaml",
-        "para": "15.29M",
+        "code": "C04",
+        "tag": "C04_Only_DynHead",
+        "label": "C04 (Base + DynHead)",
+        "yaml": "training/config/ablation_arch/c04_only_dyn_head.yaml",
+        "para": "15.52M",
+        "bits": (False, False, False),
     },
     {
-        "code": "A1",
-        "tag": "A1_Plus_SplitEarly",
-        "label": "A1 (+ Split-Early & Full-Res Stem)",
-        "yaml": "training/config/ablation_arch/a1_plus_split_early.yaml",
-        "para": "18.24M",
+        "code": "C06",
+        "tag": "C06_Pair_Split_DynHead",
+        "label": "C06 (+ Split-Early & FullRes)",
+        "yaml": "training/config/ablation_arch/c06_pair_split_dyn_head.yaml",
+        "para": "18.47M",
+        "bits": (True, False, False),
     },
     {
-        "code": "A2",
-        "tag": "A2_Plus_ContrastFusion",
-        "label": "A2 (+ Contrast Fusion)",
-        "yaml": "training/config/ablation_arch/a2_plus_contrast_fusion.yaml",
-        "para": "22.31M",
+        "code": "C05",
+        "tag": "C05_Pair_Contrast_DynHead",
+        "label": "C05 (+ Contrast Fusion)",
+        "yaml": "training/config/ablation_arch/c05_pair_contrast_dyn_head.yaml",
+        "para": "19.57M",
+        "bits": (False, True, False),
     },
     {
-        "code": "A3",
-        "tag": "A3_Plus_PriorGuidance",
-        "label": "A3 (+ Modality Prior Guidance)",
-        "yaml": "training/config/ablation_arch/a3_plus_prior_guidance.yaml",
-        "para": "22.60M",
-    },
-]
-
-BASELINES_TOP = [
-    {
-        "name": "MyoPS-Net",
-        "para": "119.28M",
-        "scar_dice": "68.91 ± 1.12",
-        "scar_hd": "9.65 ± 1.65",
-        "edema_dice": "72.75 ± 0.87",
-        "edema_hd": "13.96 ± 1.06",
-        "myo_dice": "87.17 ± 0.17",
-        "myo_hd": "3.06 ± 0.09",
-        "avg_dice": "70.83 ± 0.96",
-        "avg_hd": "11.80 ± 0.96",
+        "code": "C07",
+        "tag": "C07_Pair_Prior_DynHead",
+        "label": "C07 (+ Modality Prior)",
+        "yaml": "training/config/ablation_arch/c07_pair_prior_dyn_head.yaml",
+        "para": "15.81M",
+        "bits": (False, False, True),
     },
     {
-        "name": "I-MMSeg",
-        "para": "84.98M",
-        "scar_dice": "67.37 ± 1.12",
-        "scar_hd": "9.65 ± 1.30",
-        "edema_dice": "71.59 ± 0.77",
-        "edema_hd": "12.21 ± 0.36",
-        "myo_dice": "87.97 ± 0.20",
-        "myo_hd": "2.67 ± 0.05",
-        "avg_dice": "69.48 ± 0.86",
-        "avg_hd": "10.93 ± 0.67",
+        "code": "C01",
+        "tag": "C01_No_Prior",
+        "label": "C01 (+ Split-Early + Contrast)",
+        "yaml": "training/config/ablation_arch/c01_no_prior.yaml",
+        "para": "22.54M",
+        "bits": (True, True, False),
+    },
+    {
+        "code": "C02",
+        "tag": "C02_No_Contrast",
+        "label": "C02 (+ Split-Early + Prior)",
+        "yaml": "training/config/ablation_arch/c02_no_contrast.yaml",
+        "para": "18.76M",
+        "bits": (True, False, True),
+    },
+    {
+        "code": "C03",
+        "tag": "C03_No_SplitEarly",
+        "label": "C03 (+ Contrast + Prior)",
+        "yaml": "training/config/ablation_arch/c03_no_split_early.yaml",
+        "para": "19.86M",
+        "bits": (False, True, True),
     },
 ]
 
 OURS_FULL = {
     "code": "A4",
-    "name": "**Ours (Full SplitFuse: + Dynamic Head)**",
-    "csv_name": "Ours (Full SplitFuse: + Dynamic Head)",
-    "para": "**22.83M**",
-    "csv_para": "22.83M",
-    "scar_dice": "**71.15 ± 0.22**",
-    "scar_hd": "**8.62 ± 1.74**",
-    "edema_dice": "**73.50 ± 0.51**",
-    "edema_hd": "**13.54 ± 0.46**",
-    "myo_dice": "**88.35 ± 0.15**",
-    "myo_hd": "**2.67 ± 0.07**",
-    "avg_dice": "**72.33 ± 0.35**",
-    "avg_hd": "**11.08 ± 0.66**",
+    "tag": "A4_Full_SplitFuse",
+    "label": "A4 (Full SplitFuse)",
+    "yaml": "training/config/splitfuse.yaml",
+    "para": "22.83M",
+    "bits": (True, True, True),
+    "scar_dice": "71.89 ± 0.89",
+    "scar_hd": "8.68 ± 0.86",
+    "edema_dice": "73.51 ± 0.76",
+    "edema_hd": "13.74 ± 0.37",
+    "myo_dice": "88.50 ± 0.26",
+    "myo_hd": "2.67 ± 0.10",
+    "avg_dice": "72.70 ± 0.73",
+    "avg_hd": "11.21 ± 0.50",
     "raw": {
-        "scar_dice": (71.15, 0.22),
-        "scar_hd": (8.62, 1.74),
-        "edema_dice": (73.50, 0.51),
-        "edema_hd": (13.54, 0.46),
-        "myo_dice": (88.35, 0.15),
-        "myo_hd": (2.67, 0.07),
-        "avg_dice": (72.33, 0.35),
-        "avg_hd": (11.08, 0.66),
+        "scar_dice": (71.89, 0.89),
+        "scar_hd": (8.68, 0.86),
+        "edema_dice": (73.51, 0.76),
+        "edema_hd": (13.74, 0.37),
+        "myo_dice": (88.50, 0.26),
+        "myo_hd": (2.67, 0.10),
+        "avg_dice": (72.70, 0.73),
+        "avg_hd": (11.21, 0.50),
     },
 }
 
@@ -115,6 +117,10 @@ def fmt_pm(values: list[float]) -> tuple[float, float, str]:
         std = float(np.std(arr, ddof=1))
         return mean, std, f"{mean:.2f} ± {std:.2f}"
     return mean, 0.0, f"{mean:.2f}"
+
+
+def mark(flag: bool) -> str:
+    return "✓" if flag else "✗"
 
 
 def load_variant(
@@ -223,7 +229,7 @@ def load_variant(
 def render_seed_table(res: dict) -> str:
     tag = res["variant"]["tag"]
     lines = [
-        f"| {tag} | Scar Dice ↑ | Scar HD ↓ | Edema Dice ↑ | Edema HD ↓ | Myocardium Dice ↑ | Myocardium HD ↓ | Avg. pathology Dice ↑ | Avg. pathology HD ↓ |",
+        f"| {tag} | Scar Dice ↑ | Scar HD95 ↓ | Edema Dice ↑ | Edema HD95 ↓ | Myocardium Dice ↑ | Myocardium HD95 ↓ | Avg. pathology Dice ↑ | Avg. pathology HD95 ↓ |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in res["seed_rows"]:
@@ -243,62 +249,105 @@ def render_seed_table(res: dict) -> str:
     return "\n".join(lines)
 
 
-def render_progressive_table(completed: list[dict]) -> str:
+def render_factorial_table(completed: list[dict], full_res: dict | None = None) -> str:
     lines = [
-        "| Progressive Stage (Baseline → Full) | Para | Scar Dice ↑ | Scar HD ↓ | Edema Dice ↑ | Edema HD ↓ | Myocardium Dice ↑ | Myocardium HD ↓ | Avg. pathology Dice ↑ | Avg. pathology HD ↓ |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| SplitFuse | Split-Early & FullRes | Contrast Fusion | Modality Prior | Para | Scar Dice ↑ | Scar HD95 ↓ | Edema Dice ↑ | Edema HD95 ↓ | Myo Dice ↑ | Myo HD95 ↓ | Avg. Path Dice ↑ (Δ) | Avg. Path HD95 ↓ |",
+        "| :--- | :---: | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for b in BASELINES_TOP:
-        lines.append(
-            f"| {b['name']} | {b['para']} | {b['scar_dice']} | {b['scar_hd']} | "
-            f"{b['edema_dice']} | {b['edema_hd']} | {b['myo_dice']} | {b['myo_hd']} | "
-            f"{b['avg_dice']} | {b['avg_hd']} |"
-        )
+    by_code = {res["variant"]["code"]: res for res in completed}
+    c04_dice = by_code["C04"]["stats"]["avg_dice"]["mean"] if "C04" in by_code else None
+
     for res in completed:
         v = res["variant"]
         s = res["stats"]
+        b_s, b_c, b_p = v["bits"]
+        if c04_dice is None or v["code"] == "C04":
+            delta_str = "(—)"
+        else:
+            delta_str = f"({s['avg_dice']['mean'] - c04_dice:+.2f})"
         lines.append(
-            f"| {v['label']} | {v['para']} | {s['scar_dice']['pm']} | {s['scar_hd']['pm']} | "
+            f"| {v['label']} | {mark(b_s)} | {mark(b_c)} | {mark(b_p)} | {v['para']} | "
+            f"{s['scar_dice']['pm']} | {s['scar_hd']['pm']} | "
             f"{s['edema_dice']['pm']} | {s['edema_hd']['pm']} | "
             f"{s['myo_dice']['pm']} | {s['myo_hd']['pm']} | "
-            f"{s['avg_dice']['pm']} | {s['avg_hd']['pm']} |"
+            f"{s['avg_dice']['pm']} {delta_str} | {s['avg_hd']['pm']} |"
         )
-    o = OURS_FULL
-    lines.append(
-        f"| {o['name']} | {o['para']} | {o['scar_dice']} | {o['scar_hd']} | "
-        f"{o['edema_dice']} | {o['edema_hd']} | {o['myo_dice']} | {o['myo_hd']} | "
-        f"{o['avg_dice']} | {o['avg_hd']} |"
-    )
+
+    if full_res is not None:
+        v = full_res["variant"]
+        s = full_res["stats"]
+        delta_str = "(—)" if c04_dice is None else f"({s['avg_dice']['mean'] - c04_dice:+.2f})"
+        lines.append(
+            f"| {v['label']} | ✓ | ✓ | ✓ | {v['para']} | "
+            f"{s['scar_dice']['pm']} | {s['scar_hd']['pm']} | "
+            f"{s['edema_dice']['pm']} | {s['edema_hd']['pm']} | "
+            f"{s['myo_dice']['pm']} | {s['myo_hd']['pm']} | "
+            f"{s['avg_dice']['pm']} {delta_str} | {s['avg_hd']['pm']} |"
+        )
+    else:
+        o = OURS_FULL
+        delta_str = "(—)" if c04_dice is None else f"({o['raw']['avg_dice'][0] - c04_dice:+.2f})"
+        lines.append(
+            f"| {o['label']} | ✓ | ✓ | ✓ | {o['para']} | "
+            f"{o['scar_dice']} | {o['scar_hd']} | "
+            f"{o['edema_dice']} | {o['edema_hd']} | "
+            f"{o['myo_dice']} | {o['myo_hd']} | "
+            f"{o['avg_dice']} {delta_str} | {o['avg_hd']} |"
+        )
     return "\n".join(lines)
 
 
-def render_stepwise_delta_table(completed: list[dict]) -> str:
-    if not completed:
-        return "_No architecture ablation runs completed yet._"
-    lines = [
-        "| Stage | Para | Avg. pathology Dice ↑ | Δ vs Prev Step | Δ vs A0 Baseline | Avg. pathology HD ↓ | Δ HD vs Prev Step |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
-    a0_dice = completed[0]["stats"]["avg_dice"]["mean"] if completed[0]["variant"]["code"] == "A0" else None
-    prev_dice = None
-    prev_hd = None
+def render_main_effects_table(completed: list[dict], full_res: dict | None = None) -> str:
+    by_bits: dict[tuple[bool, bool, bool], tuple[float, float]] = {}
     for res in completed:
-        v = res["variant"]
-        s = res["stats"]
-        cur_d = s["avg_dice"]["mean"]
-        cur_h = s["avg_hd"]["mean"]
-        d_prev = "—" if prev_dice is None else f"{cur_d - prev_dice:+.2f}"
-        d_a0 = "—" if (a0_dice is None or v["code"] == "A0") else f"{cur_d - a0_dice:+.2f}"
-        h_prev = "—" if prev_hd is None else f"{cur_h - prev_hd:+.2f}"
-        lines.append(f"| {v['label']} | {v['para']} | {s['avg_dice']['pm']} | {d_prev} | {d_a0} | {s['avg_hd']['pm']} | {h_prev} |")
-        prev_dice, prev_hd = cur_d, cur_h
+        by_bits[res["variant"]["bits"]] = (
+            res["stats"]["avg_dice"]["mean"],
+            res["stats"]["avg_hd"]["mean"],
+        )
+    if full_res is not None:
+        by_bits[(True, True, True)] = (
+            full_res["stats"]["avg_dice"]["mean"],
+            full_res["stats"]["avg_hd"]["mean"],
+        )
+    else:
+        by_bits[(True, True, True)] = (
+            OURS_FULL["raw"]["avg_dice"][0],
+            OURS_FULL["raw"]["avg_hd"][0],
+        )
 
-    o = OURS_FULL
-    o_d, o_h = o["raw"]["avg_dice"][0], o["raw"]["avg_hd"][0]
-    d_prev = "—" if prev_dice is None else f"{o_d - prev_dice:+.2f}"
-    d_a0 = "—" if a0_dice is None else f"{o_d - a0_dice:+.2f}"
-    h_prev = "—" if prev_hd is None else f"{o_h - prev_hd:+.2f}"
-    lines.append(f"| {o['name']} | {o['para']} | {o['avg_dice']} | **{d_prev}** | **{d_a0}** | {o['avg_hd']} | **{h_prev}** |")
+    blocks = [
+        ("Contrast Fusion (`C`)", 1),
+        ("Split-Early & FullRes (`S`)", 0),
+        ("Modality Prior (`P`)", 2),
+    ]
+    lines = [
+        "| Block | Matched Pairs | Mean Δ Avg. Path Dice ↑ | Pairs Improved (Dice) | Mean Δ Avg. Path HD95 ↓ | Pairs Improved (HD95) |",
+        "| :--- | :---: | ---: | :---: | ---: | :---: |",
+    ]
+    for name, idx in blocks:
+        d_diffs: list[float] = []
+        h_diffs: list[float] = []
+        for bits, (d_off, h_off) in by_bits.items():
+            if bits[idx]:
+                continue
+            on_bits = list(bits)
+            on_bits[idx] = True
+            on_key = tuple(on_bits)
+            if on_key in by_bits:
+                d_on, h_on = by_bits[on_key]
+                d_diffs.append(d_on - d_off)
+                h_diffs.append(h_on - h_off)
+        if not d_diffs:
+            lines.append(f"| {name} | 0 / 4 | — | — | — | — |")
+            continue
+        n_pairs = len(d_diffs)
+        mean_d = float(np.mean(d_diffs))
+        mean_h = float(np.mean(h_diffs))
+        imp_d = sum(1 for x in d_diffs if x > 0)
+        imp_h = sum(1 for x in h_diffs if x < 0)
+        lines.append(
+            f"| {name} | {n_pairs} / 4 | {mean_d:+.2f} | {imp_d} / {n_pairs} | {mean_h:+.2f} mm | {imp_h} / {n_pairs} |"
+        )
     return "\n".join(lines)
 
 
@@ -321,11 +370,15 @@ def main():
         res = load_variant(run_root, variant, project_root, seeds=seeds, require_all_seeds=args.require_all_seeds)
         if res is not None:
             completed.append(res)
+    full_res = load_variant(run_root, OURS_FULL, project_root, seeds=seeds, require_all_seeds=args.require_all_seeds)
 
     cum_csv = summaries_root / "arch_ablation_summary.csv"
     with cum_csv.open("w", newline="", encoding="utf-8") as f:
         fieldnames = [
             "Method",
+            "Split_Early_FullRes",
+            "Contrast_Fusion",
+            "Modality_Prior",
             "Para",
             "Scar_Dice",
             "Scar_HD95",
@@ -338,24 +391,15 @@ def main():
         ]
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
-        for b in BASELINES_TOP:
-            writer.writerow({
-                "Method": b["name"],
-                "Para": b["para"],
-                "Scar_Dice": b["scar_dice"],
-                "Scar_HD95": b["scar_hd"],
-                "Edema_Dice": b["edema_dice"],
-                "Edema_HD95": b["edema_hd"],
-                "Myocardium_Dice": b["myo_dice"],
-                "Myocardium_HD95": b["myo_hd"],
-                "Avg_Pathology_Dice": b["avg_dice"],
-                "Avg_Pathology_HD95": b["avg_hd"],
-            })
         for res in completed:
             v = res["variant"]
             s = res["stats"]
+            b_s, b_c, b_p = v["bits"]
             writer.writerow({
                 "Method": v["label"],
+                "Split_Early_FullRes": mark(b_s),
+                "Contrast_Fusion": mark(b_c),
+                "Modality_Prior": mark(b_p),
                 "Para": v["para"],
                 "Scar_Dice": s["scar_dice"]["pm"],
                 "Scar_HD95": s["scar_hd"]["pm"],
@@ -366,50 +410,77 @@ def main():
                 "Avg_Pathology_Dice": s["avg_dice"]["pm"],
                 "Avg_Pathology_HD95": s["avg_hd"]["pm"],
             })
-        o = OURS_FULL
-        writer.writerow({
-            "Method": o["csv_name"],
-            "Para": o["csv_para"],
-            "Scar_Dice": f"{o['raw']['scar_dice'][0]:.2f} ± {o['raw']['scar_dice'][1]:.2f}",
-            "Scar_HD95": f"{o['raw']['scar_hd'][0]:.2f} ± {o['raw']['scar_hd'][1]:.2f}",
-            "Edema_Dice": f"{o['raw']['edema_dice'][0]:.2f} ± {o['raw']['edema_dice'][1]:.2f}",
-            "Edema_HD95": f"{o['raw']['edema_hd'][0]:.2f} ± {o['raw']['edema_hd'][1]:.2f}",
-            "Myocardium_Dice": f"{o['raw']['myo_dice'][0]:.2f} ± {o['raw']['myo_dice'][1]:.2f}",
-            "Myocardium_HD95": f"{o['raw']['myo_hd'][0]:.2f} ± {o['raw']['myo_hd'][1]:.2f}",
-            "Avg_Pathology_Dice": f"{o['raw']['avg_dice'][0]:.2f} ± {o['raw']['avg_dice'][1]:.2f}",
-            "Avg_Pathology_HD95": f"{o['raw']['avg_hd'][0]:.2f} ± {o['raw']['avg_hd'][1]:.2f}",
-        })
+        if full_res is not None:
+            v = full_res["variant"]
+            s = full_res["stats"]
+            writer.writerow({
+                "Method": v["label"],
+                "Split_Early_FullRes": "✓",
+                "Contrast_Fusion": "✓",
+                "Modality_Prior": "✓",
+                "Para": v["para"],
+                "Scar_Dice": s["scar_dice"]["pm"],
+                "Scar_HD95": s["scar_hd"]["pm"],
+                "Edema_Dice": s["edema_dice"]["pm"],
+                "Edema_HD95": s["edema_hd"]["pm"],
+                "Myocardium_Dice": s["myo_dice"]["pm"],
+                "Myocardium_HD95": s["myo_hd"]["pm"],
+                "Avg_Pathology_Dice": s["avg_dice"]["pm"],
+                "Avg_Pathology_HD95": s["avg_hd"]["pm"],
+            })
+        else:
+            o = OURS_FULL
+            writer.writerow({
+                "Method": o["label"],
+                "Split_Early_FullRes": "✓",
+                "Contrast_Fusion": "✓",
+                "Modality_Prior": "✓",
+                "Para": o["para"],
+                "Scar_Dice": o["scar_dice"],
+                "Scar_HD95": o["scar_hd"],
+                "Edema_Dice": o["edema_dice"],
+                "Edema_HD95": o["edema_hd"],
+                "Myocardium_Dice": o["myo_dice"],
+                "Myocardium_HD95": o["myo_hd"],
+                "Avg_Pathology_Dice": o["avg_dice"],
+                "Avg_Pathology_HD95": o["avg_hd"],
+            })
 
     cum_md = summaries_root / "arch_ablation_summary.md"
     md_parts = [
-        "# Progressive Architecture Ablation Summary (`A0` Baseline → `Full SplitFuse`)",
+        "# Architecture Ablation Summary (3-Block Factorial with Shared Dynamic Head: `C04` → `A4 Full SplitFuse`)",
         "",
-        "## 1. Progressive Build-Up Table (`A0`–`A3` → `Full`)",
+        "## 1. Main Architecture Ablation Table (`C04`–`C03`, `A4`)",
         "",
-        render_progressive_table(completed),
+        render_factorial_table(completed, full_res),
         "",
-        "## 2. Step-by-Step Gain Analysis",
+        "## 2. Main-Effect Analysis Across the 3 Contribution Blocks (4/4 Matched Pairs, `D = ON`)",
         "",
-        render_stepwise_delta_table(completed),
+        render_main_effects_table(completed, full_res),
         "",
         "## 3. Per-Seed Breakdowns",
         "",
     ]
     for res in completed:
-        md_parts.append(f"### `{res['variant']['tag']}`")
+        md_parts.append(f"### `{res['variant']['tag']}` ({res['variant']['para']}, n={len(res['seed_rows'])})")
         md_parts.append("")
         md_parts.append(render_seed_table(res))
+        md_parts.append("")
+    if full_res is not None:
+        md_parts.append(f"### `{full_res['variant']['tag']}` ({full_res['variant']['para']}, n={len(full_res['seed_rows'])})")
+        md_parts.append("")
+        md_parts.append(render_seed_table(full_res))
         md_parts.append("")
     cum_md.write_text("\n".join(md_parts), encoding="utf-8")
 
     if args.focus_tag:
-        for res in completed:
+        for res in [*completed, *([full_res] if full_res is not None else [])]:
             if res["variant"]["tag"] == args.focus_tag:
                 print("\n=== PER-SEED TABLE ===")
                 print(render_seed_table(res))
                 break
-    print("\n=== PROGRESSIVE ARCHITECTURE ABLATION TABLE ===")
-    print(render_progressive_table(completed))
+    print("\n=== ARCHITECTURE ABLATION TABLE ===")
+    print(render_factorial_table(completed, full_res))
 
 
 if __name__ == "__main__":

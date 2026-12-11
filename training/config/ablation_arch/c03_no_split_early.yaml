@@ -1,0 +1,11 @@
+# Factorial Architecture Ablation C03 (w/o Split-Early: C+P+D)
+# Bits (Split-Early&FullRes, ContrastFusion&Skip, ModalityPrior, DynamicHead) = (0, 1, 1, 1)
+model:
+  use_split_early: false
+  use_fullres_stem: false
+  use_contrast_bottleneck: true
+  use_contrast_skip: true
+  use_modality_prior: true
+  use_dynamic_head: true
+loss:
+  mod_aux_weight: 0.25

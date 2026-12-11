@@ -1,4 +1,4 @@
-"""Tests for progressive architecture ablation (A0 -> A3 -> Full SplitFuse) and original model parity."""
+"""Tests for official 3-block factorial architecture ablation (C04 -> A4 Full SplitFuse) and original model parity."""
 from __future__ import annotations
 
 import hashlib
@@ -15,12 +15,24 @@ from training.train import PROJECT_ROOT, model_config_from_args, parse_args
 from training.trainer.trainer import load_checkpoint, seed_everything
 
 
+OFFICIAL_FACTORIAL_STAGES = [
+    ("c04_only_dyn_head.yaml", 15_519_274),
+    ("c06_pair_split_dyn_head.yaml", 18_470_666),
+    ("c05_pair_contrast_dyn_head.yaml", 19_569_184),
+    ("c07_pair_prior_dyn_head.yaml", 15_806_258),
+    ("c01_no_prior.yaml", 22_540_610),
+    ("c02_no_contrast.yaml", 18_760_722),
+    ("c03_no_split_early.yaml", 19_856_168),
+]
+
 PROGRESSIVE_STAGES = [
     ("a0_baseline.yaml", 15_289_924),
     ("a1_plus_split_early.yaml", 18_241_316),
     ("a2_plus_contrast_fusion.yaml", 22_311_260),
     ("a3_plus_prior_guidance.yaml", 22_601_316),
 ]
+
+ALL_ARCH_STAGES = OFFICIAL_FACTORIAL_STAGES + PROGRESSIVE_STAGES
 
 
 def _make_synthetic_transunet_weights(model: SplitFuse) -> dict[str, np.ndarray]:
@@ -72,8 +84,8 @@ def test_existing_saved_checkpoints_load_strictly():
     model.load_state_dict(ckpt["model"], strict=True)
 
 
-@pytest.mark.parametrize("yaml_name,expected_params", PROGRESSIVE_STAGES)
-def test_progressive_stage_train_backward_pretrained_and_eval(yaml_name: str, expected_params: int):
+@pytest.mark.parametrize("yaml_name,expected_params", ALL_ARCH_STAGES)
+def test_arch_ablation_stage_train_backward_pretrained_and_eval(yaml_name: str, expected_params: int):
     yaml_path = Path(PROJECT_ROOT) / "training" / "config" / "ablation_arch" / yaml_name
     assert yaml_path.is_file()
     args, merged = parse_args(["--config", str(yaml_path)])

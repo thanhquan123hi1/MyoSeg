@@ -5,11 +5,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
-TAG="${1:?Usage: run_arch_wave.sh <TAG> <YAML_PATH> [EPOCHS=300] [RUN_ROOT=outputs/myopspp_unet2d_roi128_1mm/arch_ablation] [SEEDS='1234 1098 1024 2026']}"
+TAG="${1:?Usage: run_arch_wave.sh <TAG> <YAML_PATH> [EPOCHS=300] [RUN_ROOT=outputs/myopspp_unet2d_roi128_1mm/arch_ablation] [SEEDS='1234 1098 1024 2026 6868']}"
 YAML_PATH="${2:?Usage: run_arch_wave.sh <TAG> <YAML_PATH>}"
 EPOCHS="${3:-300}"
 RUN_ROOT="${4:-outputs/myopspp_unet2d_roi128_1mm/arch_ablation}"
-SEEDS_STR="${5:-1234 1098 1024 2026}"
+SEEDS_STR="${5:-1234 1098 1024 2026 6868}"
 read -r -a SEEDS <<< "${SEEDS_STR}"
 
 mkdir -p "${RUN_ROOT}"
